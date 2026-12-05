@@ -1,0 +1,220 @@
+"""
+LoCoFusion offline analysis: re-scores every detector from the logged trial CSVs, so thresholds can be
+changed without re-recording.
+
+Usage:
+  python3 analyze.py results_20261109_231352
+  python3 analyze.py results_A results_B --dark 30 --rmin 80 --rmax 250
+  python3 analyze.py results_A results_B --train results_A      # tune on A, report on B
+  python3 analyze.py results_A --moving-only                     # radar counts moving targets only
+
+Writes the report to analysis.md (change with --out) and prints it.
+"""
+import argparse, csv, glob, itertools, os, statistics
+from datetime import datetime
+
+CONDITIONS = {"T1": "Empty", "T2": "Walk", "T3": "Still", "T4": "Dark", "T5": "Partial", "T6": "Object", "T7": "Step-in"}
+
+ap = argparse.ArgumentParser()
+ap.add_argument("folders", nargs="+", help="results_* folders to report on")
+ap.add_argument("--train", nargs="*", default=[], help="folders used only to tune thresholds")
+ap.add_argument("--cam-strong", type=float, default=0.6)
+ap.add_argument("--cam-weak", type=float, default=0.3)
+ap.add_argument("--rmin", type=float, default=60)
+ap.add_argument("--rmax", type=float, default=300)
+ap.add_argument("--dark", type=float, default=40, help="brightness below this counts as dark")
+ap.add_argument("--moving-only", action="store_true", help="radar counts moving targets only (new logs)")
+ap.add_argument("--target-fa", type=float, help="false-alarm rate for the matched comparison (default: camera only)")
+ap.add_argument("--out", default="analysis.md")
+args = ap.parse_args()
+
+
+def num(x):
+    try: return float(x)
+    except (TypeError, ValueError): return None
+
+def load(folder):
+    trials = []
+    for path in sorted(glob.glob(os.path.join(folder, "T*.csv"))):
+        tid = os.path.basename(path)[:-4]
+        if tid not in CONDITIONS: continue
+        with open(path) as f:
+            rows = [dict(t=float(r["t_s"]), phase=int(r["phase"]), label=r["label"], conf=float(r["cam_conf"]),
+                         cm=num(r["radar_cm"]), mov=num(r.get("mov_cm")), bright=num(r.get("brightness")),
+                         infer=num(r.get("infer_ms"))) for r in csv.DictReader(f)]
+        if rows: trials.append((folder, tid, rows))
+    if not trials: raise SystemExit(f"No trial CSVs (T1-T7) found in {folder}")
+    return trials
+
+
+# ---------- detectors (same rules as run_trials.py, with adjustable thresholds) ----------
+def radar_hit(r, p):
+    d = r["mov"] if p["moving_only"] and r["mov"] is not None else r["cm"]
+    return d is not None and p["rmin"] <= d <= p["rmax"]
+
+def camera(r, p): return r["conf"] > p["strong"]
+def radar(r, p): return radar_hit(r, p)
+def fusion(r, p): return r["conf"] > p["strong"] or (radar_hit(r, p) and r["conf"] > p["weak"])
+def dark_rule(r, p):
+    if r["bright"] is None: return None
+    return r["conf"] > p["strong"] or (radar_hit(r, p) and (r["conf"] > p["weak"] or r["bright"] < p["dark"]))
+
+DETECTORS = [("Camera only", camera), ("Radar only", radar), ("Rule fusion", fusion), ("Dark rule", dark_rule)]
+
+GRID = {
+    "Camera only": dict(strong=[0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]),
+    "Radar only": dict(rmin=[30, 60, 90, 120], rmax=[150, 200, 250, 300, 400]),
+    "Rule fusion": dict(strong=[0.4, 0.5, 0.6, 0.7, 0.8, 0.9], weak=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+                        rmin=[60, 90, 120], rmax=[150, 200, 250, 300, 400]),
+    "Dark rule": dict(strong=[0.5, 0.6, 0.7, 0.8], weak=[0.2, 0.3, 0.4, 0.5], rmin=[60, 90, 120],
+                      rmax=[150, 200, 250, 300], dark=[20, 30, 40, 60]),
+}
+
+
+# ---------- metrics ----------
+def counts(rows, det, p):
+    tp = fn = fp = tn = 0
+    for r in rows:
+        if r["label"] not in ("person", "empty"): continue
+        y = det(r, p)
+        if y is None: return None
+        if r["label"] == "person":
+            if y: tp += 1
+            else: fn += 1
+        elif y: fp += 1
+        else: tn += 1
+    return tp, fn, fp, tn
+
+def rates(c):
+    if c is None: return None
+    tp, fn, fp, tn = c
+    return dict(rec=tp / (tp + fn) if tp + fn else None, fa=fp / (fp + tn) if fp + tn else None, n_p=tp + fn, n_e=fp + tn)
+
+def score(trials, det, p):
+    total = [0, 0, 0, 0]
+    for _, _, rows in trials:
+        c = counts(rows, det, p)
+        if c is None: return None
+        total = [a + b for a, b in zip(total, c)]
+    return rates(total)
+
+def passes(trials, det, p):
+    # a pass (one "person" step of the script) is caught if the detector says person on at least half its frames
+    caught = n = 0
+    for _, _, rows in trials:
+        groups = {}
+        for r in rows:
+            if r["label"] == "person": groups.setdefault(r["phase"], []).append(det(r, p))
+        for g in groups.values():
+            if None in g: return None
+            n += 1
+            caught += sum(g) >= len(g) / 2
+    return (caught, n) if n else None
+
+def delays(trials, det, p):
+    # seconds from the spoken cue (first frame of the step) to the first frame the detector says person
+    out = []
+    for _, _, rows in trials:
+        phases = {}
+        for r in rows: phases.setdefault(r["phase"], []).append(r)
+        for ph in phases.values():
+            if not any(r["label"] == "person" for r in ph): continue
+            if det(ph[0], p) is None: return None
+            hits = [r["t"] for r in ph if det(r, p)]
+            out.append(hits[0] - ph[0]["t"] if hits else None)
+    return out
+
+def tune(trials, name, det, base, target):
+    keys = list(GRID[name])
+    best = None
+    for combo in itertools.product(*(GRID[name][k] for k in keys)):
+        p = dict(base, **dict(zip(keys, combo)))
+        if "weak" in keys and p["weak"] >= p["strong"]: continue
+        m = score(trials, det, p)
+        if m is None: return None
+        if m["fa"] is None or m["rec"] is None or m["fa"] > target: continue
+        if best is None or (m["rec"], -m["fa"]) > (best[1]["rec"], -best[1]["fa"]):
+            best = (p, m)
+    return best
+
+
+def pct(x): return "n/a" if x is None else f"{x:.0%}"
+def cell(m): return "n/a" if m is None else f"{pct(m['rec'])} / {pct(m['fa'])}"
+
+
+# ---------- report ----------
+train_set = set(args.train)
+report_folders = [f for f in args.folders if f not in train_set]
+if not report_folders: raise SystemExit("Every folder is in --train; nothing left to report on.")
+report = [t for f in report_folders for t in load(f)]
+tuning = [t for f in args.train for t in load(f)] if args.train else report
+
+base = dict(strong=args.cam_strong, weak=args.cam_weak, rmin=args.rmin, rmax=args.rmax, dark=args.dark,
+            moving_only=args.moving_only)
+if args.moving_only and all(r["mov"] is None for _, _, rows in report for r in rows):
+    print("Note: these logs have no moving-target column; --moving-only falls back to radar_cm.")
+
+out = ["# LoCoFusion offline analysis", "",
+       f"Generated {datetime.now():%Y-%m-%d %H:%M}. Report on: {', '.join(report_folders)}"
+       + (f". Tuned on: {', '.join(args.train)}" if args.train else ""), "",
+       f"Settings: camera > {args.cam_strong}; weak camera > {args.cam_weak}; radar {args.rmin:.0f}-{args.rmax:.0f} cm"
+       f"{' (moving targets only)' if args.moving_only else ''}; dark = brightness < {args.dark:.0f}", "",
+       "Cells are recall / false-alarm rate. n/a: no person frames (recall) or no brightness column (dark rule).", ""]
+
+out += ["## By condition", "", "| Trial | Condition | Frames (person / empty) | " + " | ".join(n for n, _ in DETECTORS) + " |",
+        "| --- | --- | --- | " + " | ".join("---" for _ in DETECTORS) + " |"]
+for tid, cond in CONDITIONS.items():
+    sub = [t for t in report if t[1] == tid]
+    if not sub: continue
+    ms = [score(sub, d, base) for _, d in DETECTORS]
+    m0 = ms[0]
+    out.append(f"| {tid} | {cond} | {m0['n_p']} / {m0['n_e']} | " + " | ".join(cell(m) for m in ms) + " |")
+
+out += ["", "## All trials combined", "", "| Approach | Recall | False-alarm rate | Passes caught |", "| --- | --- | --- | --- |"]
+for name, d in DETECTORS:
+    m, ps = score(report, d, base), passes(report, d, base)
+    if m is None: out.append(f"| {name} | n/a | n/a | n/a |"); continue
+    out.append(f"| {name} | {pct(m['rec'])} | {pct(m['fa'])} | " + (f"{ps[0]} of {ps[1]}" if ps else "n/a") + " |")
+
+cam_tune = score(tuning, camera, base)
+target = args.target_fa if args.target_fa is not None else cam_tune["fa"]
+out += ["", f"## Recall at matched false-alarm rate (at most {pct(target)})", "",
+        "Each approach's thresholds are searched to get the highest recall without exceeding the target false-alarm rate"
+        + (" on the tuning folders, then scored on the report folders." if args.train else
+           ". Tuned and scored on the same data, so these numbers are optimistic; use --train for a fair split."), "",
+        "| Approach | Chosen settings | Recall | False-alarm rate |", "| --- | --- | --- | --- |"]
+for name, d in DETECTORS:
+    if score(tuning, d, base) is None:
+        out.append(f"| {name} | n/a (no brightness column in these logs) | n/a | n/a |"); continue
+    best = tune(tuning, name, d, base, target)
+    if best is None:
+        out.append(f"| {name} | no setting stays within the target | n/a | n/a |"); continue
+    p = best[0]
+    m = score(report, d, p)
+    chosen = ", ".join(f"{k}={p[k]}" for k in GRID[name])
+    out.append(f"| {name} | {chosen} | {pct(m['rec'])} | {pct(m['fa'])} |")
+
+step = [t for t in report if t[1] == "T7"]
+if step:
+    out += ["", "## Detection delay (T7 step-ins)", "", "Seconds from the spoken cue to the first person decision.", "",
+            "| Approach | Median (s) | Mean (s) | Missed |", "| --- | --- | --- | --- |"]
+    for name, d in DETECTORS:
+        ds = delays(step, d, base)
+        if ds is None: out.append(f"| {name} | n/a | n/a | n/a |"); continue
+        hit = [x for x in ds if x is not None]
+        med = f"{statistics.median(hit):.2f}" if hit else "n/a"
+        mean = f"{statistics.mean(hit):.2f}" if hit else "n/a"
+        out.append(f"| {name} | {med} | {mean} | {len(ds) - len(hit)} of {len(ds)} |")
+
+out += ["", "## Speed", "", "| Folder | Trial | Frames/s | YOLO ms/frame |", "| --- | --- | --- | --- |"]
+for folder, tid, rows in report:
+    span = rows[-1]["t"] - rows[0]["t"]
+    fps = len(rows) / span if span > 0 else 0
+    inf = [r["infer"] for r in rows if r["infer"] is not None]
+    flag = " (below 10)" if fps < 10 else ""
+    out.append(f"| {os.path.basename(folder.rstrip('/'))} | {tid} | {fps:.1f}{flag} | {statistics.mean(inf):.0f} |")
+
+text = "\n".join(out) + "\n"
+open(args.out, "w").write(text)
+print(text)
+print(f"Saved to {args.out}")
