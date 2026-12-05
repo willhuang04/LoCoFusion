@@ -6,8 +6,10 @@ Install once:   pip3 install ultralytics opencv-python pyserial
 Run all:        python3 run_trials.py --ip 192.168.1.157 --port /dev/cu.usbmodem101
 Run some:       python3 run_trials.py --ip ... --port ... --trials T1,T2
 Show video:     add --show
+Dry run:        --trials T8   (lights on, then off; checks logging and the dark threshold)
+Save frames:    every 3rd frame by default; --save-every N, or 0 to turn off
 
-Output folder:  results_<date_time>/  with one CSV per trial, a snapshot per trial, and summary.md
+Output folder:  results_<date_time>/  with one CSV per trial, a snapshot per trial, frames/<trial>/, and summary.md
 """
 import argparse, csv, os, statistics, subprocess, threading, time
 from datetime import datetime
@@ -17,6 +19,11 @@ from ultralytics import YOLO
 RADAR_MIN, RADAR_MAX = 60, 300     # cm: radar counts a person only in this range
 CAM_STRONG, CAM_WEAK = 0.6, 0.3    # camera confidence thresholds for the fusion rule
 GUARD_S = 1.5                      # seconds after each cue left unlabeled (person still moving into place)
+DARK_LUMA = 40                     # mean gray level (0-255) below which the frame counts as dark
+
+COLS = ["t_s", "phase", "label", "cam_conf", "radar_cm", "radar_age_ms", "cam_pred", "radar_pred", "fused_pred", "infer_ms",
+        "brightness", "dark", "dark_pred", "radar_state", "mov_cm", "mov_energy", "still_cm", "still_energy", "frame_file"]
+DARK_COL = COLS.index("dark_pred")
 
 # Each phase: (label, seconds, spoken instruction). label: person / empty / none (not scored) / d100 etc.
 def walk(n, stay=5, gap=6):
@@ -49,16 +56,24 @@ TRIALS = {
            [("empty", 30, "Stay out of view and swing a bag or jacket on a broom handle near the X for thirty seconds.")]),
     "T7": ("Sync check", "Step quickly onto the X on each Now cue, then leave.",
            sum([[("person", 4, "Now!"), ("empty", 6, "Out.")] for _ in range(10)], [])),
+    "T8": ("Dry run", "One person. Lights on for the first half, off for the second.",
+           [("empty", 8, "Lights on. Go to the waiting spot."),
+            ("person", 12, "Walk in and stand on the X."),
+            ("none", 6, "Turn the lights off now."),
+            ("empty", 8, "Go to the waiting spot."),
+            ("person", 12, "Walk in and stand on the X."),
+            ("none", 3, "You can turn the lights back on.")]),
 }
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--ip", required=True)
 ap.add_argument("--port", required=True)
-ap.add_argument("--trials", default=",".join(TRIALS))
+ap.add_argument("--trials", default=",".join(t for t in TRIALS if t != "T8"))
 ap.add_argument("--show", action="store_true", help="(kept for compatibility; the panel always shows video)")
 ap.add_argument("--no-panel", action="store_true", help="run without the on-screen instruction panel")
 ap.add_argument("--no-wait", action="store_true", help="start immediately instead of waiting for SPACE")
 ap.add_argument("--countdown", type=int, default=10, help="seconds before each trial starts")
+ap.add_argument("--save-every", type=int, default=3, help="save every Nth raw camera frame as JPEG (0 = off)")
 args = ap.parse_args()
 
 def say(text):
@@ -67,13 +82,17 @@ def say(text):
     except FileNotFoundError: pass
 
 radar_cm, radar_t = 0, 0.0
+radar_ext = ("", "", "", "")   # moving cm, moving energy, still cm, still energy
 def read_radar():
-    global radar_cm, radar_t
+    global radar_cm, radar_t, radar_ext
     ser = serial.Serial(args.port, 115200, timeout=1)
     while True:
         line = ser.readline().decode(errors="ignore").strip()
         if line.startswith("R,"):
-            try: radar_cm, radar_t = int(line[2:]), time.time()
+            try:
+                v = [int(x) for x in line[2:].split(",")]   # R,cm,mov_cm,mov_en,still_cm,still_en (old firmware: R,cm)
+                ext = tuple(v[1:5]) if len(v) >= 5 else ("", "", "", "")
+                radar_cm, radar_ext, radar_t = v[0], ext, time.time()
             except ValueError: pass
 threading.Thread(target=read_radar, daemon=True).start()
 
@@ -157,9 +176,12 @@ def run_trial(tid, next_tid):
     rows, cues = [], []
     t0 = time.time()
     snap_saved = False
+    frame_dir = f"{out}/frames/{tid}"
+    if args.save_every > 0: os.makedirs(frame_dir, exist_ok=True)
+    n_frame = 0
     with open(f"{out}/{tid}.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["t_s", "phase", "label", "cam_conf", "radar_cm", "radar_age_ms", "cam_pred", "radar_pred", "fused_pred", "infer_ms"])
+        w.writerow(COLS)
         for pi, (label, dur, text) in enumerate(phases):
             say(text)
             start = time.time()
@@ -174,16 +196,27 @@ def run_trial(tid, next_tid):
                 res = model(frame, classes=[0], verbose=False)[0]
                 infer_ms = (time.time() - ti) * 1000
                 conf = float(res.boxes.conf.max()) if len(res.boxes) else 0.0
-                d, age = radar_cm, (time.time() - radar_t) * 1000
+                d, ext, age = radar_cm, radar_ext, (time.time() - radar_t) * 1000
+                bright = float(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).mean())
+                dark = bright < DARK_LUMA
+                state = "" if ext[0] == "" else (1 if ext[0] else 0) + (2 if ext[2] else 0)   # 0 none, 1 moving, 2 still, 3 both
                 cam_pred = conf > CAM_STRONG
                 radar_pred = RADAR_MIN <= d <= RADAR_MAX
                 fused = cam_pred or (radar_pred and conf > CAM_WEAK)
+                dark_pred = cam_pred or (radar_pred and (conf > CAM_WEAK or dark))
                 lab = label if time.time() - start >= GUARD_S else "none"
-                row = [round(time.time() - t0, 2), pi, lab, round(conf, 3), d, round(age), int(cam_pred), int(radar_pred), int(fused), round(infer_ms, 1)]
+                frame_file = ""
+                if args.save_every > 0 and n_frame % args.save_every == 0:
+                    frame_file = f"frames/{tid}/{n_frame:06d}.jpg"
+                    cv2.imwrite(f"{out}/{frame_file}", frame)
+                n_frame += 1
+                row = [round(time.time() - t0, 2), pi, lab, round(conf, 3), d, round(age), int(cam_pred), int(radar_pred), int(fused), round(infer_ms, 1),
+                       round(bright, 1), int(dark), int(dark_pred), state, *ext, frame_file]
                 w.writerow(row); rows.append(row)
                 if label == "person" and not snap_saved and time.time() - start > 2:
                     cv2.imwrite(f"{out}/{tid}_snapshot.jpg", res.plot()); snap_saved = True
-                status = f"camera {conf:.2f}   radar {d} cm   fused: {'PERSON' if fused else 'empty'}"
+                status = (f"camera {conf:.2f}   radar {d} cm   light {bright:.0f}   "
+                          f"fused: {'PERSON' if fused else 'empty'}   dark rule: {'PERSON' if dark_pred else 'empty'}")
                 panel(header + f"   (step {pi+1}/{len(phases)})", text, dur - (time.time() - start), nxt,
                       res.plot(), status, color)
     say(f"Trial {tid[1:]} done.")
@@ -213,7 +246,9 @@ def sync_offsets(rows, cues):
 
 summary = ["# LoCoFusion midterm results", "", f"Run {datetime.now():%Y-%m-%d %H:%M}, camera {args.ip}, radar {args.port}",
            f"Rules: radar person = {RADAR_MIN}-{RADAR_MAX} cm; camera person = conf > {CAM_STRONG}; "
-           f"fusion = camera > {CAM_STRONG} OR (radar AND camera > {CAM_WEAK})", ""]
+           f"fusion = camera > {CAM_STRONG} OR (radar AND camera > {CAM_WEAK}); "
+           f"dark rule = camera > {CAM_STRONG} OR (radar AND (camera > {CAM_WEAK} OR brightness < {DARK_LUMA}))", ""]
+APPROACHES = (("Camera only", 6), ("Radar only", 7), ("Rule fusion", 8), ("Dark rule", DARK_COL))
 all_rows = []
 ORDER = [t.strip() for t in args.trials.split(",") if t.strip()]
 if not args.no_panel and not args.no_wait:
@@ -239,9 +274,16 @@ for i, tid in enumerate(ORDER):
         continue
     summary += ["| Approach | Accuracy | Recall (person caught) | False-positive rate | Frames (person / empty) |",
                 "| --- | --- | --- | --- | --- |"]
-    for nm, col in (("Camera only", 6), ("Radar only", 7), ("Rule fusion", 8)):
+    for nm, col in APPROACHES:
         m = metrics(rows, col)
         if m: summary.append(f"| {nm} | {pct(m['acc'])} | {pct(m['rec'])} | {pct(m['fpr'])} | {m['n_p']} / {m['n_e']} |")
+    if len(rows) > 1:
+        summary += ["", f"Frame rate: {len(rows) / (rows[-1][0] - rows[0][0]):.1f} frames/s"]
+    if tid == "T8":
+        summary += ["", "| Phase | Label | Mean brightness | Frames |", "| --- | --- | --- | --- |"]
+        for pi in sorted({r[1] for r in rows}):
+            b = [r[10] for r in rows if r[1] == pi]
+            summary.append(f"| {pi} | {TRIALS['T8'][2][pi][0]} | {statistics.mean(b):.0f} | {len(b)} |")
     if tid == "T7":
         offs = sync_offsets(rows, cues)
         if offs:
@@ -253,7 +295,7 @@ for i, tid in enumerate(ORDER):
 
 summary += ["## All scored trials combined", "", "| Approach | Accuracy | Recall | False-positive rate |", "| --- | --- | --- | --- |"]
 scored = [r for r in all_rows if r[2] in ("person", "empty")]
-for nm, col in (("Camera only", 6), ("Radar only", 7), ("Rule fusion", 8)):
+for nm, col in APPROACHES:
     m = metrics(scored, col)
     if m: summary.append(f"| {nm} | {pct(m['acc'])} | {pct(m['rec'])} | {pct(m['fpr'])} |")
 if all_rows:

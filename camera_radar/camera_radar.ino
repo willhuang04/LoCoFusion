@@ -136,9 +136,10 @@ void loop() {
   radar.read();
   if (millis() - last >= 200) {
     last = millis();
-    int d = 0;
-    if (radar.stationaryTargetDetected()) d = radar.stationaryTargetDistance();
-    else if (radar.movingTargetDetected()) d = radar.movingTargetDistance();
-    Serial.printf("R,%d\n", d);
+    int mov_cm = 0, mov_en = 0, sta_cm = 0, sta_en = 0;
+    if (radar.movingTargetDetected()) { mov_cm = radar.movingTargetDistance(); mov_en = radar.movingTargetEnergy(); }
+    if (radar.stationaryTargetDetected()) { sta_cm = radar.stationaryTargetDistance(); sta_en = radar.stationaryTargetEnergy(); }
+    int d = sta_cm ? sta_cm : mov_cm;
+    Serial.printf("R,%d,%d,%d,%d,%d\n", d, mov_cm, mov_en, sta_cm, sta_en);
   }
 }
