@@ -13,7 +13,7 @@ Writes the report to analysis.md (change with --out) and prints it.
 import argparse, csv, glob, itertools, os, statistics
 from datetime import datetime
 
-CONDITIONS = {"T1": "Empty", "T2": "Walk", "T3": "Still", "T4": "Dark", "T5": "Partial", "T6": "Object", "T7": "Step-in"}
+CONDITIONS = {"T1": "Empty", "T2": "Walk", "T3": "Still", "T4": "Dark", "T5": "Partial", "T6": "Object", "T7": "Step-in", "T8": "Dry run"}
 
 ap = argparse.ArgumentParser()
 ap.add_argument("folders", nargs="+", help="results_* folders to report on")
@@ -24,6 +24,9 @@ ap.add_argument("--rmin", type=float, default=60)
 ap.add_argument("--rmax", type=float, default=300)
 ap.add_argument("--dark", type=float, default=40, help="brightness below this counts as dark")
 ap.add_argument("--moving-only", action="store_true", help="radar counts moving targets only (new logs)")
+ap.add_argument("--guard", type=float, default=0, help="also leave this many seconds after each cue unscored")
+ap.add_argument("--max-radar-age", type=float, default=1000, help="skip frames whose radar reading is older (ms)")
+ap.add_argument("--max-frame-age", type=float, default=1000, help="skip frames whose camera picture is older (ms)")
 ap.add_argument("--target-fa", type=float, help="false-alarm rate for the matched comparison (default: camera only)")
 ap.add_argument("--out", default="analysis.md")
 args = ap.parse_args()
@@ -40,17 +43,32 @@ def load(folder):
         if tid not in CONDITIONS: continue
         with open(path) as f:
             rows = [dict(t=float(r["t_s"]), phase=int(r["phase"]), label=r["label"], conf=float(r["cam_conf"]),
-                         cm=num(r["radar_cm"]), mov=num(r.get("mov_cm")), bright=num(r.get("brightness")),
-                         infer=num(r.get("infer_ms"))) for r in csv.DictReader(f)]
+                         cm=num(r["radar_cm"]), mov=num(r.get("mov_cm")), still=num(r.get("still_cm")), bright=num(r.get("brightness")),
+                         infer=num(r.get("infer_ms")), age=num(r.get("radar_age_ms")), fage=num(r.get("frame_age_ms"))) for r in csv.DictReader(f)]
+        stale = sum(1 for r in rows if r["age"] is not None and r["age"] > args.max_radar_age and r["label"] != "none")
+        for r in rows:
+            if r["age"] is not None and r["age"] > args.max_radar_age: r["label"] = "none"
+        if stale: print(f"Note: {folder} {tid}: skipped {stale} scored frames with radar data older than {args.max_radar_age:.0f} ms")
+        frozen = sum(1 for r in rows if r["fage"] is not None and r["fage"] > args.max_frame_age and r["label"] != "none")
+        for r in rows:
+            if r["fage"] is not None and r["fage"] > args.max_frame_age: r["label"] = "none"
+        if frozen: print(f"Note: {folder} {tid}: skipped {frozen} scored frames with a frozen camera picture")
+        if args.guard:
+            start = {}
+            for r in rows:
+                start.setdefault(r["phase"], r["t"])
+                if r["t"] - start[r["phase"]] < args.guard: r["label"] = "none"
         if rows: trials.append((folder, tid, rows))
-    if not trials: raise SystemExit(f"No trial CSVs (T1-T7) found in {folder}")
+    if not trials: raise SystemExit(f"No trial CSVs (T1-T8) found in {folder}")
     return trials
 
 
 # ---------- detectors (same rules as run_trials.py, with adjustable thresholds) ----------
 def radar_hit(r, p):
-    d = r["mov"] if p["moving_only"] and r["mov"] is not None else r["cm"]
-    return d is not None and p["rmin"] <= d <= p["rmax"]
+    # new logs: a moving or a still target in range counts (the test room's back wall is a still target at ~530 cm)
+    if r["mov"] is None: return r["cm"] is not None and p["rmin"] <= r["cm"] <= p["rmax"]
+    ds = (r["mov"],) if p["moving_only"] else (r["mov"], r["still"])
+    return any(p["rmin"] <= d <= p["rmax"] for d in ds)
 
 def camera(r, p): return r["conf"] > p["strong"]
 def radar(r, p): return radar_hit(r, p)
@@ -158,7 +176,8 @@ out = ["# LoCoFusion offline analysis", "",
        f"Generated {datetime.now():%Y-%m-%d %H:%M}. Report on: {', '.join(report_folders)}"
        + (f". Tuned on: {', '.join(args.train)}" if args.train else ""), "",
        f"Settings: camera > {args.cam_strong}; weak camera > {args.cam_weak}; radar {args.rmin:.0f}-{args.rmax:.0f} cm"
-       f"{' (moving targets only)' if args.moving_only else ''}; dark = brightness < {args.dark:.0f}", "",
+       f"{' (moving targets only)' if args.moving_only else ''}; dark = brightness < {args.dark:.0f}"
+       + (f"; extra {args.guard:.0f} s unscored after each cue" if args.guard else ""), "",
        "Cells are recall / false-alarm rate. n/a: no person frames (recall) or no brightness column (dark rule).", ""]
 
 out += ["## By condition", "", "| Trial | Condition | Frames (person / empty) | " + " | ".join(n for n, _ in DETECTORS) + " |",
