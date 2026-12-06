@@ -1,8 +1,8 @@
 # LoCoFusion offline analysis
 
-Generated 2026-12-06 14:55. Report on: results_20261205_174018, results_20261206_134042
+Generated 2026-12-06 15:21. Report on: results_20261205_174018, results_20261206_134042
 
-Settings: camera > 0.6; weak camera > 0.3; radar 60-300 cm, strength at least 60; dark = brightness < 40
+Settings: camera > 0.6; weak camera > 0.3; radar 60-300 cm, strength at least 60; dark = brightness < 40; logistic regression smoothed: person only if 7 of its last 10 frames say so
 
 Cells are recall / false-alarm rate. n/a: no person frames (recall) or no brightness column (dark rule).
 
@@ -27,7 +27,7 @@ Cells are recall / false-alarm rate. n/a: no person frames (recall) or no bright
 | Rule fusion | 78% | 1% | 51 of 66 |
 | Dark rule | 90% | 1% | 61 of 66 |
 | Radar-gated | 89% | 0% | 61 of 66 |
-| Logistic regression | 100% | 1% | 66 of 66 |
+| Logistic regression | 100% | 0% | 66 of 66 |
 
 ## Recall at matched false-alarm rate (at most 1%)
 
@@ -40,7 +40,7 @@ Each approach's thresholds are searched to get the highest recall without exceed
 | Rule fusion | strong=0.8, weak=0.1, rmin=60, rmax=300, energy=40 | 79% | 0% |
 | Dark rule | strong=0.8, weak=0.1, rmin=60, rmax=300, dark=30, energy=60 | 90% | 0% |
 | Radar-gated | weak=0.05, rmin=60, rmax=300, dark=30, energy=40 | 90% | 0% |
-| Logistic regression | learned (no thresholds to search) | 100% | 1% |
+| Logistic regression | learned (no thresholds to search) | 100% | 0% |
 
 ## Detection delay (T7 step-ins)
 
@@ -53,7 +53,38 @@ Seconds from the spoken cue to the first person decision.
 | Rule fusion | 3.78 | 3.51 | 0 of 20 |
 | Dark rule | 3.78 | 3.51 | 0 of 20 |
 | Radar-gated | 3.93 | 3.60 | 0 of 20 |
-| Logistic regression | 2.65 | 2.55 | 0 of 20 |
+| Logistic regression | 3.08 | 3.03 | 0 of 20 |
+
+## Smoothing
+
+Person only if at least K of the last N frames said person (about 20 frames per second, so 10 frames is half a second). Fewer false alarms from one-frame blips, at the cost of reacting a little later. The other tables smooth only the logistic regression (7 of 10); the rules are left unsmoothed.
+
+| Approach | Window | Recall | False alarms | Dark false alarms (T4) | Reaction, median s (T7) |
+| --- | --- | --- | --- | --- | --- |
+| Camera only | off | 76% | 1% | 0% | 4.01 |
+| Camera only | 3 of 5 | 76% | 1% | 0% | 4.31 |
+| Camera only | 7 of 10 | 75% | 1% | 0% | 4.57 |
+| Camera only | 14 of 20 | 75% | 0% | 0% | 5.08 |
+| Radar only | off | 100% | 1% | 2% | 2.72 |
+| Radar only | 3 of 5 | 100% | 1% | 3% | 2.81 |
+| Radar only | 7 of 10 | 100% | 1% | 3% | 3.44 |
+| Radar only | 14 of 20 | 100% | 1% | 3% | 3.93 |
+| Rule fusion | off | 78% | 1% | 0% | 3.78 |
+| Rule fusion | 3 of 5 | 78% | 1% | 0% | 3.97 |
+| Rule fusion | 7 of 10 | 77% | 1% | 0% | 4.24 |
+| Rule fusion | 14 of 20 | 77% | 0% | 0% | 4.81 |
+| Dark rule | off | 90% | 1% | 2% | 3.78 |
+| Dark rule | 3 of 5 | 89% | 1% | 3% | 3.97 |
+| Dark rule | 7 of 10 | 88% | 1% | 3% | 4.24 |
+| Dark rule | 14 of 20 | 88% | 1% | 3% | 4.81 |
+| Radar-gated | off | 89% | 0% | 2% | 3.93 |
+| Radar-gated | 3 of 5 | 89% | 0% | 3% | 4.34 |
+| Radar-gated | 7 of 10 | 88% | 0% | 3% | 5.14 |
+| Radar-gated | 14 of 20 | 88% | 0% | 3% | 5.58 |
+| Logistic regression | off | 100% | 1% | 3% | 2.65 |
+| Logistic regression | 3 of 5 | 100% | 1% | 3% | 2.75 |
+| Logistic regression | 7 of 10 | 100% | 0% | 3% | 3.08 |
+| Logistic regression | 14 of 20 | 100% | 0% | 4% | 3.68 |
 
 ## Logistic regression
 

@@ -8,6 +8,7 @@ Usage:
   python3 analyze.py results_A results_B --train results_A      # tune on A, report on B
   python3 analyze.py results_A --moving-only                     # radar counts moving targets only
   python3 analyze.py results_A results_B --min-energy 40          # ignore radar targets weaker than 40
+  python3 analyze.py results_A results_B --lr-smooth 1/1          # logistic regression without smoothing
 
 Writes the report to analysis.md (change with --out) and prints it.
 """
@@ -29,6 +30,7 @@ ap.add_argument("--min-energy", type=float, default=0, help="radar targets weake
 ap.add_argument("--guard", type=float, default=0, help="also leave this many seconds after each cue unscored")
 ap.add_argument("--max-radar-age", type=float, default=1000, help="skip frames whose radar reading is older (ms)")
 ap.add_argument("--max-frame-age", type=float, default=1000, help="skip frames whose camera picture is older (ms)")
+ap.add_argument("--lr-smooth", default="7/10", help="K/N: logistic regression says person only if K of its last N frames do (1/1 = off)")
 ap.add_argument("--target-fa", type=float, help="false-alarm rate for the matched comparison (default: camera only)")
 ap.add_argument("--out", default="analysis.md")
 args = ap.parse_args()
@@ -236,6 +238,26 @@ if lr_note:
     DETECTORS.append(("Logistic regression", lambda r, p: r["lr"]))
 
 
+# ---------- smoothing: person only if at least k of the last n frames said person ----------
+def smoothed(name, det, p, k, n):
+    key = f"sm:{name}:{k}/{n}"
+    for _, _, rows in report:
+        win = []
+        for r in rows:   # every frame in time order, including unscored ones, as a live system would see them
+            y = det(r, p)
+            if y is None: return lambda r, p: None
+            win.append(bool(y))
+            if len(win) > n: win.pop(0)
+            r[key] = sum(win) >= k
+    return lambda r, p, key=key: r[key]
+
+RAW = list(DETECTORS)
+LR_K, LR_N = (int(x) for x in args.lr_smooth.split("/"))
+if lr_note and LR_N > 1:   # only the learned model is smoothed: it removes its short flickers; the rules gain nothing
+    DETECTORS = [(name, d if name != "Logistic regression" else smoothed(name, d, base, LR_K, LR_N)) for name, d in RAW]
+    out[4] += f"; logistic regression smoothed: person only if {LR_K} of its last {LR_N} frames say so"
+
+
 out += ["## By condition", "", "| Trial | Condition | Frames (person / empty) | " + " | ".join(n for n, _ in DETECTORS) + " |",
         "| --- | --- | --- | " + " | ".join("---" for _ in DETECTORS) + " |"]
 for tid, cond in CONDITIONS.items():
@@ -258,9 +280,9 @@ out += ["", f"## Recall at matched false-alarm rate (at most {pct(target)})", ""
         + (" on the tuning folders, then scored on the report folders." if args.train else
            ". Tuned and scored on the same data, so these numbers are optimistic; use --train for a fair split."), "",
         "| Approach | Chosen settings | Recall | False-alarm rate |", "| --- | --- | --- | --- |"]
-for name, d in DETECTORS:
+for name, d in RAW:
     if name not in GRID:
-        m = score(report, d, base)
+        m = score(report, dict(DETECTORS)[name], base)
         out.append(f"| {name} | learned (no thresholds to search) | {pct(m['rec'])} | {pct(m['fa'])} |"); continue
     if score(tuning, d, base) is None:
         out.append(f"| {name} | n/a (no brightness column in these logs) | n/a | n/a |"); continue
@@ -283,6 +305,26 @@ if step:
         med = f"{statistics.median(hit):.2f}" if hit else "n/a"
         mean = f"{statistics.mean(hit):.2f}" if hit else "n/a"
         out.append(f"| {name} | {med} | {mean} | {len(ds) - len(hit)} of {len(ds)} |")
+
+WINDOWS = [(1, 1), (3, 5), (7, 10), (14, 20)]
+dark_trials = [t for t in report if t[1] == "T4"]
+out += ["", "## Smoothing", "",
+        "Person only if at least K of the last N frames said person (about 20 frames per second, so 10 frames is half a second). "
+        "Fewer false alarms from one-frame blips, at the cost of reacting a little later. "
+        f"The other tables smooth only the logistic regression ({LR_K} of {LR_N}); the rules are left unsmoothed.", "",
+        "| Approach | Window | Recall | False alarms | Dark false alarms (T4) | Reaction, median s (T7) |",
+        "| --- | --- | --- | --- | --- | --- |"]
+for name, d in RAW:
+    for k, n in WINDOWS:
+        sd = smoothed(name, d, base, k, n)
+        m = score(report, sd, base)
+        if m is None: out.append(f"| {name} | {k} of {n} | n/a | n/a | n/a | n/a |"); continue
+        md = score(dark_trials, sd, base) if dark_trials else None
+        ds = delays(step, sd, base) if step else None
+        hit = [x for x in ds if x is not None] if ds else []
+        win = "off" if n == 1 else f"{k} of {n}"
+        out.append(f"| {name} | {win} | {pct(m['rec'])} | {pct(m['fa'])} | " + (pct(md["fa"]) if md else "n/a")
+                   + " | " + (f"{statistics.median(hit):.2f}" if hit else "n/a") + " |")
 
 if lr_note:
     out += ["", "## Logistic regression", "", lr_note + " Weights (larger = more evidence of a person):", "",
