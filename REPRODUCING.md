@@ -12,7 +12,7 @@ Everything in the report's Results section comes from replaying logs (path A). T
 | Item | Version |
 | --- | --- |
 | OS | macOS 26.5 on an Apple M2 Pro (YOLO runs on the CPU) |
-| Python | 3.13.6 |
+| Python | 3.13.6 (replay also checked from a fresh clone with 3.14.4) |
 | Python packages | `requirements.txt` (live trials), `requirements-analysis.txt` (replay only) |
 | Arduino toolchain | Arduino IDE 2.3.11 with its bundled arduino-cli 1.6.0 |
 | ESP32 board package | `esp32` by Espressif, 3.3.12 |
