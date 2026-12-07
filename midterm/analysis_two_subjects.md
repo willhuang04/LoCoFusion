@@ -1,6 +1,6 @@
 # LoCoFusion offline analysis
 
-Generated 2026-12-06 15:21. Report on: results_20261205_174018, results_20261206_134042
+Generated 2026-12-06 18:38. Report on: results_20261205_174018, results_20261206_134042
 
 Settings: camera > 0.6; weak camera > 0.3; radar 60-300 cm, strength at least 60; dark = brightness < 40; logistic regression smoothed: person only if 7 of its last 10 frames say so
 
@@ -55,6 +55,20 @@ Seconds from the spoken cue to the first person decision.
 | Radar-gated | 3.93 | 3.60 | 0 of 20 |
 | Logistic regression | 3.08 | 3.03 | 0 of 20 |
 
+## Release time (after the leave cue)
+
+Seconds from the spoken "leave" cue until the approach says empty and stays empty for at least 1 s. Includes the time the person takes to walk out, so compare approaches against each other: the camera lets go when the person leaves the picture; the radar keeps reporting a fading target for a few seconds after they leave. Lit = T2, T3, T5, T7; dark = T4.
+
+| Approach | Lit, median s | Lit, 90% within s | Dark, median s | Dark, 90% within s | Never let go |
+| --- | --- | --- | --- | --- | --- |
+| Camera only | 2.0 | 2.6 | 0.5 | 1.5 | 0 of 66 |
+| Radar only | 6.7 | 9.3 | 5.6 | 11.1 | 0 of 66 |
+| Radar only, no strength filter | 6.8 | 9.0 | 4.8 | 9.6 | 4 of 66 |
+| Rule fusion | 2.4 | 3.5 | 0.7 | 3.0 | 0 of 66 |
+| Dark rule | 2.4 | 3.5 | 5.6 | 11.1 | 0 of 66 |
+| Radar-gated | 2.4 | 3.5 | 5.6 | 11.1 | 0 of 66 |
+| Logistic regression | 6.7 | 8.7 | 5.8 | 11.4 | 0 of 66 |
+
 ## Smoothing
 
 Person only if at least K of the last N frames said person (about 20 frames per second, so 10 frames is half a second). Fewer false alarms from one-frame blips, at the cost of reacting a little later. The other tables smooth only the logistic regression (7 of 10); the rules are left unsmoothed.
@@ -85,6 +99,29 @@ Person only if at least K of the last N frames said person (about 20 frames per 
 | Logistic regression | 3 of 5 | 100% | 1% | 3% | 2.75 |
 | Logistic regression | 7 of 10 | 100% | 0% | 3% | 3.08 |
 | Logistic regression | 14 of 20 | 100% | 0% | 4% | 3.68 |
+
+## Radar wakes the camera
+
+The radar is the cheap sensor that is always on; YOLO, the expensive part, runs only while the radar sees a target in range and for 2 s after. While YOLO is asleep the camera confidence counts as 0. Radar-gated needs a radar target to say person anyway, so running YOLO only on those frames gives exactly the same decisions.
+
+| Pipeline | YOLO runs on | Recall | False alarms | Dark recall (T4) | Reaction, median s (T7) |
+| --- | --- | --- | --- | --- | --- |
+| Logistic regression, YOLO always on | 100% | 100% | 0% | 100% | 3.08 |
+| Logistic regression, YOLO woken by any radar target in range, held 2 s | 69% | 100% | 0% | 100% | 3.08 |
+| Logistic regression, YOLO woken by radar target with strength 60+, held 2 s | 65% | 100% | 0% | 100% | 3.22 |
+| Radar-gated, YOLO only when the radar sees a target | 56% | 89% | 0% | 100% | 3.93 |
+
+Share of frames YOLO runs on, by condition (the trials have a person in view for about half the time; an empty room needs YOLO only when the radar sees something):
+
+| Trial | Condition | Radar-gated (no hold) | Woken by any radar target in range, held 2 s | Woken by radar target with strength 60+, held 2 s |
+| --- | --- | --- | --- | --- |
+| T1 | Empty | 0% | 0% | 0% |
+| T2 | Walk | 58% | 70% | 68% |
+| T3 | Still | 65% | 75% | 71% |
+| T4 | Dark | 55% | 74% | 66% |
+| T5 | Partial | 71% | 84% | 79% |
+| T6 | Object | 0% | 4% | 0% |
+| T7 | Step-in | 58% | 76% | 69% |
 
 ## Logistic regression
 

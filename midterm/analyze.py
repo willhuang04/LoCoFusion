@@ -31,6 +31,7 @@ ap.add_argument("--guard", type=float, default=0, help="also leave this many sec
 ap.add_argument("--max-radar-age", type=float, default=1000, help="skip frames whose radar reading is older (ms)")
 ap.add_argument("--max-frame-age", type=float, default=1000, help="skip frames whose camera picture is older (ms)")
 ap.add_argument("--lr-smooth", default="7/10", help="K/N: logistic regression says person only if K of its last N frames do (1/1 = off)")
+ap.add_argument("--wake-hold", type=float, default=2, help="seconds YOLO stays on after the radar last saw a target")
 ap.add_argument("--target-fa", type=float, help="false-alarm rate for the matched comparison (default: camera only)")
 ap.add_argument("--out", default="analysis.md")
 args = ap.parse_args()
@@ -219,20 +220,24 @@ def fit(trials):
     y = [r["label"] == "person" for _, _, rows in trials for r in rows if r["label"] in ("person", "empty")]
     return LogisticRegression(class_weight="balanced", max_iter=1000).fit(X, y)
 
-def predict(model, trials):
+def predict(model, trials, key="lr", awake=None):
+    # awake: row key that says whether YOLO ran on this frame; when it did not, the camera confidence is 0
     for _, _, rows in trials:
-        probs = model.predict_proba([features(r) for r in rows])[:, 1]
-        for r, pr in zip(rows, probs): r["lr"] = bool(pr >= 0.5)
+        X = [features(dict(r, conf=0.0) if awake and not r[awake] else r) for r in rows]
+        probs = model.predict_proba(X)[:, 1]
+        for r, pr in zip(rows, probs): r[key] = bool(pr >= 0.5)
 
-lr_note, lr_models = None, []
+lr_note, lr_models, lr_for = None, [], {}
 if has_features(report) and (not args.train or has_features(tuning)):
     if args.train:
         m = fit(tuning); predict(m, report); lr_models.append(("tuning folders", m))
+        lr_for = {f: m for f in report_folders}
         lr_note = f"Trained on {', '.join(args.train)}, scored on the report folders."
     elif len(report_folders) >= 2:
         for f in report_folders:   # leave one folder (one subject) out: never scored on data it was trained on
             m = fit([t for t in report if t[0] != f]); predict(m, [t for t in report if t[0] == f])
             lr_models.append((f"all but {os.path.basename(f.rstrip('/'))}", m))
+            lr_for[f] = m
         lr_note = "Each folder is scored by a model trained only on the other folders (leave one subject out)."
 if lr_note:
     DETECTORS.append(("Logistic regression", lambda r, p: r["lr"]))
@@ -306,6 +311,52 @@ if step:
         mean = f"{statistics.mean(hit):.2f}" if hit else "n/a"
         out.append(f"| {name} | {med} | {mean} | {len(ds) - len(hit)} of {len(ds)} |")
 
+# ---------- release time: how long an approach keeps saying person after the person is told to leave ----------
+LIT, DARK = ("T2", "T3", "T5", "T7"), ("T4",)
+def releases(trials, det, p, quiet=1.0):
+    # for each empty step that follows a person step: seconds from the leave cue until the detector says empty
+    # and stays empty for at least `quiet` seconds (None if that never happens before the next step)
+    out = []
+    for _, _, rows in trials:
+        phases = {}
+        for r in rows: phases.setdefault(r["phase"], []).append(r)
+        for ph, rs in phases.items():
+            prev = phases.get(ph - 1)
+            if not prev or not any(r["label"] == "empty" for r in rs) or not any(r["label"] == "person" for r in prev):
+                continue
+            if det(rs[0], p) is None: return None
+            cue, start, rel = rs[0]["t"], None, None
+            for r in rs:
+                if det(r, p): start = None
+                elif start is None: start = r["t"]
+                if start is not None and r["t"] - start >= quiet: rel = start - cue; break
+            out.append(rel)
+    return out
+
+def spread(xs):
+    hit = sorted(x for x in xs if x is not None)
+    if not hit: return "n/a", "n/a"
+    return f"{statistics.median(hit):.1f}", f"{hit[min(len(hit) - 1, int(0.9 * len(hit)))]:.1f}"
+
+lit_trials = [t for t in report if t[1] in LIT]
+dark_t = [t for t in report if t[1] in DARK]
+if lit_trials or dark_t:
+    out += ["", "## Release time (after the leave cue)", "",
+            "Seconds from the spoken \"leave\" cue until the approach says empty and stays empty for at least 1 s. "
+            "Includes the time the person takes to walk out, so compare approaches against each other: the camera "
+            "lets go when the person leaves the picture; the radar keeps reporting a fading target for a few seconds "
+            "after they leave. Lit = T2, T3, T5, T7; dark = T4.", "",
+            "| Approach | Lit, median s | Lit, 90% within s | Dark, median s | Dark, 90% within s | Never let go |",
+            "| --- | --- | --- | --- | --- | --- |"]
+    rel_rows = list(DETECTORS)
+    if args.min_energy:
+        rel_rows.insert(2, ("Radar only, no strength filter", lambda r, p: radar(r, dict(p, energy=0))))
+    for name, d in rel_rows:
+        rl, rd = releases(lit_trials, d, base), releases(dark_t, d, base)
+        if rl is None or rd is None: out.append(f"| {name} | n/a | n/a | n/a | n/a | n/a |"); continue
+        never = sum(x is None for x in rl + rd)
+        out.append(f"| {name} | {' | '.join(spread(rl))} | {' | '.join(spread(rd))} | {never} of {len(rl) + len(rd)} |")
+
 WINDOWS = [(1, 1), (3, 5), (7, 10), (14, 20)]
 dark_trials = [t for t in report if t[1] == "T4"]
 out += ["", "## Smoothing", "",
@@ -325,6 +376,59 @@ for name, d in RAW:
         win = "off" if n == 1 else f"{k} of {n}"
         out.append(f"| {name} | {win} | {pct(m['rec'])} | {pct(m['fa'])} | " + (pct(md["fa"]) if md else "n/a")
                    + " | " + (f"{statistics.median(hit):.2f}" if hit else "n/a") + " |")
+
+# ---------- radar wakes the camera: YOLO runs only while the radar sees something ----------
+def mark_awake(key, p, hold):
+    for _, _, rows in report:
+        last = None
+        for r in rows:
+            if radar_hit(r, p): last = r["t"]
+            r[key] = last is not None and r["t"] - last <= hold
+    return key
+
+def duty(trials, key):
+    rows = [r for _, _, rs in trials for r in rs]
+    return sum(r[key] for r in rows) / len(rows) if rows else None
+
+H = args.wake_hold
+wakes = [(f"any radar target in range, held {H:g} s", mark_awake("awake_any", dict(base, energy=0), H))]
+if args.min_energy:
+    wakes.append((f"radar target with strength {args.min_energy:.0f}+, held {H:g} s", mark_awake("awake_strong", base, H)))
+mark_awake("awake_gated", base, 0)
+
+def wake_row(label, det, key):
+    m = score(report, det, base)
+    if m is None: return f"| {label} | n/a | n/a | n/a | n/a | n/a |"
+    md = score(dark_trials, det, base) if dark_trials else None
+    ds = delays(step, det, base) if step else None
+    hit = [x for x in ds if x is not None] if ds else []
+    yolo = "100%" if key is None else pct(duty(report, key))
+    return (f"| {label} | {yolo} | {pct(m['rec'])} | {pct(m['fa'])} | " + (pct(md["rec"]) if md else "n/a")
+            + " | " + (f"{statistics.median(hit):.2f}" if hit else "n/a") + " |")
+
+out += ["", "## Radar wakes the camera", "",
+        "The radar is the cheap sensor that is always on; YOLO, the expensive part, runs only while the radar sees a target "
+        f"in range and for {H:g} s after. While YOLO is asleep the camera confidence counts as 0. "
+        "Radar-gated needs a radar target to say person anyway, so running YOLO only on those frames gives exactly the "
+        "same decisions.", "",
+        "| Pipeline | YOLO runs on | Recall | False alarms | Dark recall (T4) | Reaction, median s (T7) |",
+        "| --- | --- | --- | --- | --- | --- |"]
+if lr_note:
+    out.append(wake_row("Logistic regression, YOLO always on", dict(DETECTORS)["Logistic regression"], None))
+    for i, (label, key) in enumerate(wakes):
+        for f, m in lr_for.items(): predict(m, [t for t in report if t[0] == f], key=f"lr_{key}", awake=key)
+        d = lambda r, p, k=f"lr_{key}": r[k]
+        if LR_N > 1: d = smoothed(f"LR {key}", d, base, LR_K, LR_N)
+        out.append(wake_row(f"Logistic regression, YOLO woken by {label}", d, key))
+out.append(wake_row("Radar-gated, YOLO only when the radar sees a target", dict(DETECTORS)["Radar-gated"], "awake_gated"))
+
+keys = [("awake_gated", "Radar-gated (no hold)")] + [(k, f"Woken by {lab}") for lab, k in wakes]
+out += ["", "Share of frames YOLO runs on, by condition (the trials have a person in view for about half the time; "
+        "an empty room needs YOLO only when the radar sees something):", "",
+        "| Trial | Condition | " + " | ".join(n for _, n in keys) + " |", "| --- | --- | " + " | ".join("---" for _ in keys) + " |"]
+for tid, cond in CONDITIONS.items():
+    sub = [t for t in report if t[1] == tid]
+    if sub: out.append(f"| {tid} | {cond} | " + " | ".join(pct(duty(sub, k)) for k, _ in keys) + " |")
 
 if lr_note:
     out += ["", "## Logistic regression", "", lr_note + " Weights (larger = more evidence of a person):", "",
