@@ -29,7 +29,3 @@ Project 12, LoCoFusion. Each line points to the commits where the work is visibl
   - **Comparisons:** matched false-alarm comparison, cross-room tuning, and the radar-wakes-camera replay
   - **Checks:** stale-frame handling, plus the distance and posture checks (`experiments/check_distance_posture.py`)
 - **Final experiments:** revised the protocol for the final runs: kneeling subjects, a waiting spot beyond the radar's range, tape-measured marks, and two rooms. Ran the final two-subject experiments (`data/subject1_room1_20261205/`, `data/subject2_room2_20261206/`, and the T8 dry runs).
-
-## Website
-
-The project website (`index.html`) was written with the help of Claude, an AI assistant. The findings, data and analysis it reports are the team's work described above.
