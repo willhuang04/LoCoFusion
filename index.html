@@ -302,7 +302,8 @@
         <li><a href="#results">Results</a></li>
         <li><a href="#discussion">Discussion</a></li>
         <li><a href="#related">Related work</a></li>
-        <li><a href="https://github.com/willhuang04/LoCoFusion">GitHub</a></li>
+        <li><a href="#artifacts">Code &amp; data</a></li>
+        <li><a href="https://github.com/willhuang04/LoCoFusion" target="_blank" rel="noopener noreferrer">GitHub</a></li>
       </ul>
     </div>
   </nav>
@@ -315,9 +316,9 @@
         <p class="lead"><strong>Is someone in the doorway, even with the lights off?</strong> We paired a low-cost ESP32-S3 camera with a 24&nbsp;GHz radar and measured, across two people and two rooms, when combining them beats the camera alone and when it doesn't.</p>
         <div class="actions">
           <a class="btn btn-primary" href="#results">See the results</a>
-          <a class="btn" href="https://github.com/willhuang04/LoCoFusion">View on GitHub</a>
+          <a class="btn" href="https://github.com/willhuang04/LoCoFusion" target="_blank" rel="noopener noreferrer">View on GitHub</a>
         </div>
-        <p class="meta">Final report. UCLA EC ENGR M202A (Embedded Systems), Fall 2026</p>
+        <p class="meta">Project 12 &middot; Final report (replaces the earlier proposal page, which is in the repository history) &middot; UCLA EC ENGR M202A (Embedded Systems), Fall 2026</p>
       </div>
 
       <figure class="figure">
@@ -503,8 +504,19 @@
 
         <h3 class="subhead">Protocol and scoring</h3>
         <div class="prose">
-          <p>A script reads each step aloud ("Pass 3. Walk in and kneel on the 2 meter mark", "Leave the camera view") and shows the current step on screen, so every frame gets a ground-truth label from the script. Each step starts with a <strong>10&nbsp;s grace period</strong> that is not scored, to give the subject time to move into place or leave. Subjects <strong>kneel</strong> on the marks because the OV3660's field of view cannot fit a standing adult at 2&nbsp;m; in a dry run, kneeling raised lit camera recall from 66% to 96%. Between steps the subject waits beyond 3&nbsp;m, outside the radar's counted range. Average frame brightness was 75&ndash;83 with the lights on and about 24 with them off, where the camera is fully blind; the dark threshold is 40.</p>
+          <p>A script reads each step aloud ("Pass 3. Walk in and kneel on the 2 meter mark", "Leave the camera view") and shows the current step on screen, so every frame gets a ground-truth label from the script. Each step starts with a <strong>10&nbsp;s grace period</strong> that is not scored, to give the subject time to move into place or leave. Subjects <strong>kneel</strong> on the marks because the OV3660's field of view cannot fit a standing adult at 2&nbsp;m; in a dry run with the lights on, camera recall was 67% with the subject standing and 100% kneeling. Between steps the subject waits beyond 3&nbsp;m, outside the radar's counted range. Average frame brightness was 75&ndash;83 with the lights on and about 24 with them off, where the camera is fully blind; the dark threshold is 40.</p>
           <p><strong>Recall</strong> is the share of person frames called "person"; the <strong>false-alarm rate</strong> is the share of empty frames called "person". A pass counts as caught if an approach says "person" on at least half of its frames. The logistic regression is always scored on a subject it was not trained on (trained on one subject, tested on the other). The radar strength threshold of 60 was chosen by looking at this same data, so the radar-based rules are slightly favored.</p>
+        </div>
+
+        <h3 class="subhead">Assumptions</h3>
+        <div class="prose">
+          <ul>
+            <li>One person at a time, approaching the sensor head-on through a doorway-sized area 0.6&ndash;3&nbsp;m away.</li>
+            <li>Subjects kneel, because of the camera's field of view at 2&nbsp;m.</li>
+            <li>The first 10&nbsp;s after each spoken cue is movement time and is not scored.</li>
+            <li>Person detection and fusion run on a laptop; the board captures, streams, and reads the radar.</li>
+            <li>The decision is presence only: no counting, identification, or tracking.</li>
+          </ul>
         </div>
 
         <div class="tbl-wrap" style="margin-top:24px">
@@ -717,6 +729,11 @@
             <li>A two-dimensional radar such as the HLK-LD2450 to locate people and handle more than one at a time.</li>
           </ul>
         </div>
+
+        <h3 class="subhead">Conclusion</h3>
+        <div class="prose">
+          <p>A low-cost radar fixes the camera's biggest weakness: fused with it, detection in the dark went from 0% to 100% with no loss in the light, at 17&ndash;22&nbsp;fps. But on this hardware most of that gain comes from the radar itself once weak targets are filtered out. The camera's value showed up elsewhere: releasing faster after a person leaves, and, in a learned model, holding up when moved to a new room. Fusion is worth it; just not for the reason we first expected.</p>
+        </div>
       </div>
     </section>
 
@@ -724,7 +741,7 @@
       <div class="container">
         <div class="section-head">
           <h2>Team</h2>
-          <p>Two members: one built the sensor platform, the other the fusion and evaluation.</p>
+          <p>Two members: one built the sensor platform, the other the fusion and evaluation. Commit-level detail is in <a href="https://github.com/willhuang04/LoCoFusion/blob/main/CONTRIBUTIONS.md" target="_blank" rel="noopener noreferrer">CONTRIBUTIONS.md</a>.</p>
         </div>
         <div class="grid grid-2">
           <div class="card">
@@ -757,6 +774,47 @@
       </div>
     </section>
 
+    <section class="section" id="artifacts">
+      <div class="container">
+        <div class="section-head">
+          <h2>Code, data, and slides</h2>
+          <p>Everything needed to inspect the work and recompute the results is in the repository.</p>
+        </div>
+        <div class="grid grid-2">
+          <div class="card">
+            <p class="label">Start here</p>
+            <h3><a href="https://github.com/willhuang04/LoCoFusion" target="_blank" rel="noopener noreferrer">Repository</a></h3>
+            <p>Overview, folder layout, and entry points in the README.</p>
+          </div>
+          <div class="card">
+            <p class="label">Reproduce</p>
+            <h3><a href="https://github.com/willhuang04/LoCoFusion/blob/main/REPRODUCING.md" target="_blank" rel="noopener noreferrer">REPRODUCING.md</a></h3>
+            <p>Recompute every table from the logged data in about five minutes with no hardware, or build the sensor and record new trials.</p>
+          </div>
+          <div class="card">
+            <p class="label">Data</p>
+            <h3><a href="https://github.com/willhuang04/LoCoFusion/tree/main/data" target="_blank" rel="noopener noreferrer">data/</a></h3>
+            <p>Per-frame CSV logs for both subjects, the dry runs, and the midterm, with a description of every column. Camera frames are withheld because they show the subjects.</p>
+          </div>
+          <div class="card">
+            <p class="label">Results</p>
+            <h3><a href="https://github.com/willhuang04/LoCoFusion/tree/main/results" target="_blank" rel="noopener noreferrer">results/</a></h3>
+            <p>The generated analysis behind each table on this page, with the command that produced it.</p>
+          </div>
+          <div class="card">
+            <p class="label">Code</p>
+            <h3><a href="https://github.com/willhuang04/LoCoFusion/tree/main/firmware" target="_blank" rel="noopener noreferrer">firmware/</a> and <a href="https://github.com/willhuang04/LoCoFusion/tree/main/experiments" target="_blank" rel="noopener noreferrer">experiments/</a></h3>
+            <p>ESP32-S3 firmware; the trial runner, analysis, and calibration scripts.</p>
+          </div>
+          <div class="card">
+            <p class="label">Slides</p>
+            <h3><a href="https://github.com/willhuang04/LoCoFusion/tree/main/docs/slides" target="_blank" rel="noopener noreferrer">docs/slides/</a></h3>
+            <p>Midterm checkpoint and final presentation, as PDF and source.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="references">
       <div class="container">
         <h2>References</h2>
@@ -781,7 +839,7 @@
   <footer class="footer">
     <div class="container">
       <span>LoCoFusion. UCLA EC ENGR M202A, Fall 2026.</span>
-      <a href="https://github.com/willhuang04/LoCoFusion">github.com/willhuang04/LoCoFusion</a>
+      <a href="https://github.com/willhuang04/LoCoFusion" target="_blank" rel="noopener noreferrer">github.com/willhuang04/LoCoFusion</a>
     </div>
   </footer>
 </body>

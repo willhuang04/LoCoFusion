@@ -1,0 +1,6 @@
+# Live trials and demo (laptop side). Tested with Python 3.13.6 on macOS 26.5 (Apple M2 Pro, YOLO on CPU).
+ultralytics==8.4.227
+opencv-python==5.1.0.95
+pyserial==3.5
+scikit-learn==1.9.1
+numpy==2.5.5

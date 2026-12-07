@@ -1,13 +1,20 @@
 # LoCoFusion
-Low-cost camera and radar fusion for doorway presence detection.
+**Project 12. Low-cost camera and radar fusion for doorway presence detection.**
+UCLA EC ENGR M202A (Embedded Systems), Fall 2026.
 
-An ESP32-S3 camera board and an HLK-LD2410C 24 GHz radar answer one question: is someone in the doorway, even with the lights off? The board streams camera frames over Wi-Fi and radar readings over USB serial. A laptop runs YOLOv8n person detection and compares six decision approaches on the same frames: camera only, radar only, three fusion rules, and a logistic regression.
+- **Team:** William Huang, Mukesh Saravanan
+- **Website (final report):** https://willhuang04.github.io/LoCoFusion/
+- **Repository:** https://github.com/willhuang04/LoCoFusion
 
-Full report: [project site](https://willhuang04.github.io/LoCoFusion/) (`index.html`).
+## Problem
 
-## Results
+Lighting, HVAC and security systems need to know whether someone is present. A cheap camera with a person detector works well in good light, but it is blind in the dark and misses people who are only partly in view. A low-cost 24 GHz radar works in the dark, but it reports only distance and signal strength. It also keeps reporting a fading target for several seconds after a person leaves.
 
-Two subjects in two rooms, eight scripted trials, 19,032 scored frames (8,911 with a person). Recall is the share of person frames caught; false alarms are the share of empty frames called a person.
+We asked whether fusing the two detects a person more reliably than the camera alone, especially in the dark, without more false alarms, at 10 or more frames per second.
+
+## Main findings
+
+Measured with two subjects in two rooms over eight scripted trials (19,032 scored frames):
 
 | Approach | Recall | False alarms | Recall in the dark |
 | --- | --- | --- | --- |
@@ -16,87 +23,60 @@ Two subjects in two rooms, eight scripted trials, 19,032 scored frames (8,911 wi
 | Rule fusion | 78% | 1% | 0% |
 | Dark rule | 90% | 1% | 100% |
 | Radar-gated | 89% | 0% | 100% |
-| Logistic regression | 100% | 0% | 100% |
+| Logistic regression (learned fusion) | 100% | 0% | 100% |
 
-- The full pipeline runs at 17 to 22 frames per second.
-- Ignoring weak radar targets (strength below 60) cut radar false alarms from 10% to 1%. This mattered more than any fusion rule.
-- After a person leaves, rules that let the camera veto the radar say "empty" after a median 2.4 s in the light. Radar alone takes 6.7 s, because the LD2410C keeps reporting a fading target.
-- Radar range thresholds tuned in one room did not transfer to the other: 1% recall. The logistic regression kept 100% in both directions.
-- Running YOLO only while the radar sees a target lost no accuracy, and YOLO ran on 0% of frames in the empty room.
+- **Darkness:** learned fusion caught every person frame in the dark; the camera caught none. It ran at 17 to 22 frames per second.
+- **Strength filter:** ignoring weak radar targets cut radar false alarms from 10% to 1%. This mattered more than any fusion rule, and with it radar alone almost matches the fusion.
+- **Release time:** after a person leaves, rules that let the camera veto the radar say "empty" after a median 2.4 s in the light. Radar alone takes 6.7 s.
+- **Transfer between rooms:** radar range thresholds tuned in one room caught 1% of person frames in the other. The learned model kept 100% in both directions.
+- **Radar wakes the camera:** in a replay of the logs, running YOLO only while the radar sees a target lost no accuracy.
+- **Scoring:** false-alarm rates leave out a 10 s grace period after each spoken cue.
 
-False alarms leave out a 10 s grace period after each spoken cue. See `midterm/analysis_two_subjects.md` for every table.
+## What is implemented and tested
 
-## Hardware
+- **Firmware (ESP32-S3):** streams 320×240 MJPEG over Wi-Fi and prints LD2410C readings over USB serial 5 times a second. Tested on the Freenove ESP32-S3 WROOM CAM (OV3660).
+- **Trial runner (laptop):** speaks each step, labels every frame from the script, runs YOLOv8n, and logs both sensors. Tested on macOS.
+- **Offline analysis:** six decision approaches, leave-one-subject-out logistic regression, reaction and release time, cross-room tuning, and radar-wakes-camera. This reproduces every table on the website from the CSVs in `data/`.
 
-- Freenove ESP32-S3 WROOM CAM (16 MB flash, OPI PSRAM, OV3660 camera)
-- HLK-LD2410C mmWave radar
-- A laptop on the same Wi-Fi network, connected to the board by USB
+## Limitations
 
-### Wiring (LD2410C → ESP32-S3)
-
-| LD2410C | ESP32-S3 |
-| --- | --- |
-| TX | GPIO14 (Serial1 RX) |
-| RX | GPIO21 (Serial1 TX) |
-| VCC | 5V |
-| GND | GND |
-
-The radar runs at 256000 baud.
+- Two subjects, two rooms, one person at a time.
+- Subjects kneel, because the camera cannot fit a standing adult at 2 m.
+- Detection and fusion run on the laptop; the board only captures and streams.
+- No fans, pets or curtains were tested.
+- The LD2410C gives distance only, with no angle and a single target.
+- The radar strength threshold was chosen on the same data it is scored on.
+- `run_trials.py` uses macOS `say`, so Linux and Windows are untested.
 
 ## Repository layout
 
-- `camera_radar/`: the main firmware. It is the Espressif CameraWebServer example plus LD2410C reading. It serves `:81/stream` (320×240 MJPEG; one client at a time) and prints `R,<distance>,<moving_cm>,<moving_strength>,<still_cm>,<still_strength>` on USB serial 5 times a second.
-- `radar_test/`: radar-only smoke test that prints the distance once a second.
-- `sketch_nov1c.ino`: early radar logging test; not used by the final system.
-- `midterm/run_trials.py`: the trial runner. It speaks each step aloud, shows an on-screen panel, labels every frame from the script, and logs camera confidence, brightness, radar readings and predictions.
-- `midterm/analyze.py`: offline analysis of one or more result folders. It covers per-condition scores, the logistic regression (scored on a subject it was not trained on), reaction and release time, smoothing, radar-wakes-camera, and speed.
-- `midterm/calibrate.py`: live radar distance readout for placing the floor marks.
-- `midterm/analysis_two_subjects.md`: the final analysis for both subjects.
-- `midterm/results_20261109_231352/`: the midterm run (CSVs and summary). Final result folders are kept locally and not committed, because the saved frames show people.
+| Path | What it holds | Entry point |
+| --- | --- | --- |
+| `index.html` | The project website (final report), served by GitHub Pages | |
+| `firmware/camera_radar/` | Main ESP32-S3 firmware: camera stream plus LD2410C readings | `camera_radar.ino` |
+| `firmware/radar_test/` | Radar-only smoke test (prints the distance once a second) | `radar_test.ino` |
+| `firmware/sketch_nov1c/` | Early radar logging test to a microSD card; not used by the final system | `sketch_nov1c.ino` |
+| `experiments/` | Laptop scripts: live trials, analysis, calibration | `run_trials.py`, `analyze.py`, `calibrate.py`, `check_distance_posture.py` |
+| `data/` | Logged trial CSVs (raw data) and their documentation | [`data/README.md`](data/README.md) |
+| `results/` | Generated analysis reports behind every number on the website | [`results/README.md`](results/README.md) |
+| `docs/slides/` | Midterm and final presentation PDFs and sources | [`docs/slides/README.md`](docs/slides/README.md) |
 
-## Build and flash
+## Where to find things
 
-You need [arduino-cli](https://arduino.github.io/arduino-cli/), the Espressif `esp32` core and the `ld2410` library (by Nick Reynolds).
+- **Install, build, run and reproduce:** [REPRODUCING.md](REPRODUCING.md). The quickest check needs no hardware:
 
-```bash
-cp camera_radar/secrets.example.h camera_radar/secrets.h   # then enter your Wi-Fi SSID and password
-FQBN="esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,CDCOnBoot=cdc"
-arduino-cli compile --fqbn "$FQBN" camera_radar
-arduino-cli upload  --fqbn "$FQBN" -p /dev/cu.usbmodem101 camera_radar
-```
+  ```bash
+  pip install -r requirements-analysis.txt
+  cd experiments && python analyze.py ../data/subject1_room1_20261205 ../data/subject2_room2_20261206 --min-energy 60
+  ```
+- **Who did what:** [CONTRIBUTIONS.md](CONTRIBUTIONS.md)
+- **Slides:** [docs/slides/](docs/slides/)
+- **Data format and splits:** [data/README.md](data/README.md)
+- **Which script and command produced each result:** [results/README.md](results/README.md)
 
-`secrets.h` is gitignored. The board prints its IP address on serial at 115200 baud.
+## Credits and reused components
 
-## Running the trials
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install ultralytics opencv-python pyserial scikit-learn
-cd midterm
-../.venv/bin/python -u run_trials.py --ip <board-ip> --port /dev/cu.usbmodem101
-```
-
-- **Trial runner:**
-  - It downloads `yolov8n.pt` on first use and runs trials T0 to T7: distance check, empty room, walk through, hold still, lights off, partly visible, moving object, and step-in.
-  - Press SPACE to start. Use `--trials T3,T4` to run only some trials.
-  - Spoken cues use macOS `say`.
-  - Results go into a new `results_<timestamp>/` folder.
-- **Calibration:** to place floor marks, run `../.venv/bin/python calibrate.py --port /dev/cu.usbmodem101 --ip <board-ip>`.
-- **Protocol:** subjects kneel on a mark about 2 m from the sensor, because the camera cannot fit a standing adult at that distance. Between steps they wait more than 3 m away.
-
-## Analysis
-
-```bash
-../.venv/bin/python analyze.py results_<subject1> results_<subject2> --min-energy 60 --out analysis_two_subjects.md
-```
-
-The logistic regression needs two or more folders, or `--train <folder>`, so that it is never scored on its own training data. Run `analyze.py --help` for the thresholds and other options.
-
-## Decision approaches
-
-- **Camera only:** YOLO person confidence above 0.6.
-- **Radar only:** a moving or still target 60 to 300 cm away, with strength 60 or more.
-- **Rule fusion:** camera above 0.6, or a radar target plus camera above 0.3.
-- **Dark rule:** rule fusion, but when the frame is dark (brightness below 40) the radar alone is enough.
-- **Radar-gated:** the radar must agree, plus either camera above 0.3 or a dark frame.
-- **Logistic regression:** learned from camera confidence, radar range, strength, moving target and darkness. It says person only if 7 of its last 10 frames do.
+- **Espressif CameraWebServer example** ([arduino-esp32](https://github.com/espressif/arduino-esp32), Apache-2.0): `app_httpd.cpp`, `camera_index.h`, `camera_pins.h`, `board_config.h`, `partitions.csv` and `ci.yml` in `firmware/camera_radar/` come from this example, and their license notices are kept. Our additions are the LD2410C reading, the `R,...` serial output and the Wi-Fi credentials include in `camera_radar.ino`.
+- **[ld2410](https://github.com/ncmreynolds/ld2410) Arduino library** by Nick Reynolds (v0.2.2), installed separately.
+- **[Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics)** (AGPL-3.0): the `yolov8n.pt` weights, trained on COCO, download on first use and are not committed.
+- **[scikit-learn](https://scikit-learn.org/)** for the logistic regression and **[OpenCV](https://opencv.org/)** for the video stream.

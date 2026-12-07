@@ -1,0 +1,2 @@
+# Offline analysis only (reproduces every table from data/, no board, camera or YOLO needed).
+scikit-learn==1.9.1

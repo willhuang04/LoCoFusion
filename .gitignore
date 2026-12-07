@@ -53,14 +53,18 @@ venv/
 *.tmp
 
 # --- LoCoFusion project ---
-# Secrets
-camera_radar/secrets.h
+# Secrets (Wi-Fi credentials)
+**/secrets.h
 
 # Environment, model weights, caches
 *.pt
 
 # Camera captures (may show people) and scratch files
 *.jpg
-midterm/live_view.py
-midterm/prompter*
-midterm/results_*_aborted/
+**/frames/
+
+# New trial runs land next to the scripts; curated copies live in data/
+experiments/results_*/
+
+# Local archive of every raw run, including frames (not shared)
+midterm/
