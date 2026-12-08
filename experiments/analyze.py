@@ -9,6 +9,7 @@ Usage:
   python3 analyze.py results_A --moving-only                     # radar counts moving targets only
   python3 analyze.py results_A results_B --min-energy 40          # ignore radar targets weaker than 40
   python3 analyze.py results_A results_B --lr-smooth 1/1          # logistic regression without smoothing
+  python3 analyze.py results_A results_B --release-quiet 2         # camera must be quiet 2 s before the light-only release
 
 Writes the report to analysis.md (change with --out) and prints it.
 """
@@ -32,6 +33,7 @@ ap.add_argument("--max-radar-age", type=float, default=1000, help="skip frames w
 ap.add_argument("--max-frame-age", type=float, default=1000, help="skip frames whose camera picture is older (ms)")
 ap.add_argument("--lr-smooth", default="7/10", help="K/N: logistic regression says person only if K of its last N frames do (1/1 = off)")
 ap.add_argument("--wake-hold", type=float, default=2, help="seconds YOLO stays on after the radar last saw a target")
+ap.add_argument("--release-quiet", type=float, default=1.0, help="seconds the camera must stay quiet in the light before the fast-release model lets go")
 ap.add_argument("--target-fa", type=float, help="false-alarm rate for the matched comparison (default: camera only)")
 ap.add_argument("--out", default="analysis.md")
 args = ap.parse_args()
@@ -261,6 +263,28 @@ LR_K, LR_N = (int(x) for x in args.lr_smooth.split("/"))
 if lr_note and LR_N > 1:   # only the learned model is smoothed: it removes its short flickers; the rules gain nothing
     DETECTORS = [(name, d if name != "Logistic regression" else smoothed(name, d, base, LR_K, LR_N)) for name, d in RAW]
     out[4] += f"; logistic regression smoothed: person only if {LR_K} of its last {LR_N} frames say so"
+
+# ---------- fast release: logistic regression, but in the light the camera can end a detection ----------
+def fast_release(det, p, quiet, need_seen=True):
+    # the radar keeps a fading target for seconds after someone leaves, which holds the model on; in the light,
+    # once the camera has lost the person for `quiet` seconds, say empty. With need_seen, only a person the camera
+    # saw during this detection can be released this way, so a person the camera never sees is still detected.
+    key = f"fr:{quiet}:{need_seen}"
+    for _, _, rows in report:
+        last_cam, seen, on = None, False, False
+        for r in rows:
+            y = bool(det(r, p))
+            if not y: seen, on = False, False
+            elif not on: on, seen = True, False
+            if r["conf"] > p["weak"]: last_cam, seen = r["t"], seen or y
+            lit = r["bright"] >= p["dark"]
+            quiet_now = last_cam is None or r["t"] - last_cam >= quiet
+            r[key] = y and not (lit and quiet_now and (seen or not need_seen))
+    return lambda r, p, key=key: r[key]
+
+if lr_note:
+    lr_det = dict(DETECTORS)["Logistic regression"]
+    DETECTORS.append(("LR, camera release", fast_release(lr_det, base, args.release_quiet)))
 
 
 out += ["## By condition", "", "| Trial | Condition | Frames (person / empty) | " + " | ".join(n for n, _ in DETECTORS) + " |",
