@@ -54,6 +54,7 @@ Measured with two subjects in two rooms over eight scripted trials (19,032 score
 | --- | --- | --- |
 | `index.html` | The project website (final report), served by GitHub Pages | |
 | `firmware/camera_radar/` | Main ESP32-S3 firmware: camera stream plus LD2410C readings | `camera_radar.ino` |
+| `firmware/camera_radar_tflm/` | Optional: same firmware plus on-device TensorFlow Lite Micro person detection (`P,...` serial lines); compiles, not yet tested on the board | `camera_radar_tflm.ino`, `on_device.cpp` (see its README) |
 | `firmware/radar_test/` | Radar-only smoke test (prints the distance once a second) | `radar_test.ino` |
 | `firmware/sketch_nov1c/` | Early radar logging test to a microSD card; not used by the final system | `sketch_nov1c.ino` |
 | `experiments/` | Laptop scripts: live trials, analysis, calibration | `run_trials.py`, `analyze.py`, `calibrate.py`, `check_distance_posture.py` |

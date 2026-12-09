@@ -300,6 +300,7 @@
         <li><a href="#system">System</a></li>
         <li><a href="#method">Method</a></li>
         <li><a href="#results">Results</a></li>
+        <li><a href="#extensions">Extensions</a></li>
         <li><a href="#discussion">Discussion</a></li>
         <li><a href="#related">Related work</a></li>
         <li><a href="#artifacts">Code &amp; data</a></li>
@@ -684,6 +685,62 @@
       </div>
     </section>
 
+    <section class="section" id="extensions">
+      <div class="container">
+        <div class="section-head">
+          <h2>Extensions</h2>
+          <p>Three follow-ups to the main results: a learned model that lets the camera end a detection, person detection on the board itself, and a third recording session that adds on-device scores and a moving object inside the radar's range.</p>
+        </div>
+
+        <h3 class="subhead">Letting the camera end a detection</h3>
+        <div class="prose">
+          <p>The learned model leaned on radar strength, so after a person left it held on as long as the radar's fading target, 6.7&nbsp;s in the light against 2.0&nbsp;s for the camera. <strong>LR with camera release</strong> keeps the logistic regression but adds one rule in the light only: once the camera has seen the person during a detection and then lost them for 1&nbsp;s, the output is empty. If the camera never saw the person, the model decides alone, and in the dark nothing changes. Replayed on the same two-subject data:</p>
+        </div>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <thead><tr><th>Approach</th><th>Recall</th><th>False alarms</th><th>Passes caught</th><th>Reaction, median (T7)</th><th>Release in the light, median</th><th>Release in the dark, median</th><th>T5 Partial recall</th></tr></thead>
+            <tbody>
+              <tr><td>Logistic regression</td><td>100%</td><td>0%</td><td>66 of 66</td><td>3.1 s</td><td>6.7 s</td><td>5.8 s</td><td>100%</td></tr>
+              <tr class="hl"><td>LR with camera release</td><td>96%</td><td>0%</td><td>65 of 66</td><td>3.1 s</td><td>3.5 s</td><td>5.8 s</td><td>84%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="tbl-note">Release in the light is roughly halved with no change in reaction time or false alarms. The cost falls on partly visible people, whom the camera also loses. A longer quiet time trades the two: 2&nbsp;s gives 4.4&nbsp;s release and 90% partial recall. That sweep was run on the data it was scored on, so it is a trade-off curve, not a tuned result. Release in the dark is unchanged.</p>
+
+        <h3 class="subhead">Person detection on the ESP32-S3</h3>
+        <div class="prose">
+          <p>The proposal planned detection on the microcontroller. A second firmware, <code>firmware/camera_radar_tflm/</code>, runs TensorFlow Lite Micro's person detection model (96&times;96 grayscale, int8, 300&nbsp;KB) on the board, using the TFLM build and ESP-NN kernels bundled with the ESP32 Arduino core. It scores the same JPEG frames the board streams and prints the score over USB, so YOLO on the laptop and the on-board model are logged side by side on the same frames. The firmware uses 45% of the 3&nbsp;MB app partition and a 123&nbsp;KB tensor arena in PSRAM.</p>
+        </div>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <thead><tr><th>Camera score from</th><th>Camera-only recall</th><th>Camera-only false alarms</th><th>Dark rule false alarms</th><th>Inference time</th><th>Scores per second</th></tr></thead>
+            <tbody>
+              <tr><td>YOLOv8n on the laptop</td><td>46%</td><td>0%</td><td>2%</td><td>37 ms</td><td>18.8</td></tr>
+              <tr class="hl"><td>TFLite Micro on the ESP32-S3</td><td>7%</td><td>5%</td><td>13%</td><td>86&ndash;88 ms</td><td>1.2&ndash;2.2</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="tbl-note">Third session, trials T2&ndash;T7, same frames and labels. The on-board model runs, but its score barely separates a person from an empty room, and its scores sit near the fusion rules' 0.3 threshold, so it also raises the rules' false alarms. The thresholds were set for YOLO and were not retuned. The board produced 1.2&ndash;2.2 scores per second while also streaming video to the laptop, against 7.3 in a check with nothing else reading the camera. On this hardware, the laptop detector woken by the radar remains the better design.</p>
+
+        <h3 class="subhead">Third session: shorter protocol and a moving object in range</h3>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <thead><tr><th>Trial</th><th>Camera only</th><th>Radar only</th><th>Rule fusion</th><th>Dark rule</th></tr></thead>
+            <tbody>
+              <tr><td>T2 Walk</td><td>92% / 0%</td><td>97% / 3%</td><td>97% / 0%</td><td class="hl">97% / 0%</td></tr>
+              <tr><td>T3 Still</td><td>26% / 0%</td><td>99% / 6%</td><td>45% / 0%</td><td class="hl">45% / 0%</td></tr>
+              <tr><td>T4 Dark</td><td>0% / 0%</td><td>99% / 9%</td><td>0% / 0%</td><td class="hl">99% / 9%</td></tr>
+              <tr><td>T5 Partial</td><td>30% / 0%</td><td>34% / 4%</td><td>38% / 0%</td><td class="hl">38% / 0%</td></tr>
+              <tr><td>T6 Object</td><td>&ndash; / 0%</td><td>&ndash; / 93%</td><td>&ndash; / 3%</td><td class="hl">&ndash; / 3%</td></tr>
+              <tr><td>T7 Step-in</td><td>78% / 0%</td><td>94% / 0%</td><td>99% / 0%</td><td class="hl">99% / 0%</td></tr>
+              <tr><td><strong>All</strong></td><td>46% / 0%</td><td>84% / 20%</td><td>57% / 1%</td><td class="hl">74% / 2%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="tbl-note">Cells are recall / false-alarm rate. One subject in a third room, with fewer passes per trial and a shorter unscored period after each cue (6&nbsp;s for T2&ndash;T4, 10&nbsp;s for T5&ndash;T7; T6 was a single 30&nbsp;s step). In T6 the jacket was swung inside the radar's range this time: the radar called it a person on 93% of frames, and every rule that requires the camera to agree cut that to 3%. The dark result repeats the main finding: camera 0%, dark rule 99%. A single session gives no held-out subject, so the logistic regression is not scored here.</p>
+      </div>
+    </section>
+
     <section class="section" id="discussion">
       <div class="container">
         <div class="section-head">
@@ -703,10 +760,12 @@
         <div class="prose">
           <ul>
             <li><strong>Filtering the radar mattered more than the fusion logic.</strong> With a strength threshold, radar alone scored 100% recall and 1% false alarms, almost the same as the learned fusion. In our trials the radar did most of the detecting.</li>
-            <li><strong>The camera's real contribution is letting go.</strong> In the light, every rule that lets the camera veto the radar released 2.4&nbsp;s after the leave cue, against 6.7&nbsp;s for the radar. The radar's fading target lasts several seconds, and our 10&nbsp;s grace period hid most of it from the false-alarm numbers. The learned model leans heavily on radar strength, so it releases as slowly as the radar. A model that can veto the radar in good light is a clear next step.</li>
+            <li><strong>The camera's real contribution is letting go.</strong> In the light, every rule that lets the camera veto the radar released 2.4&nbsp;s after the leave cue, against 6.7&nbsp;s for the radar. The radar's fading target lasts several seconds, and our 10&nbsp;s grace period hid most of it from the false-alarm numbers. The learned model leans heavily on radar strength, so it releases as slowly as the radar. Letting the camera end a detection in good light halves that release time, at some cost for partly visible people (see <a href="#extensions">Extensions</a>).</li>
             <li><strong>Hand-tuned thresholds did not carry between rooms; the learned model did.</strong> A radar range tuned in room 1 caught 1% of person frames in room 2.</li>
             <li><strong>The camera varies with the person.</strong> In the partly-visible trial the camera caught 1% for subject 1 and 90% for subject 2, and a hooded jacket swung in T6 fooled YOLO on 27% of frames for subject 2 against 0% for subject 1. The radar was unaffected in both.</li>
             <li><strong>The radar can wake the camera at no cost in accuracy</strong>, so the expensive detector only needs to run when something is in range.</li>
+            <li><strong>The camera's veto matters once something moves inside the radar's range.</strong> In the third session a jacket swung within range fooled the radar on 93% of frames; requiring the camera to agree cut that to 3%.</li>
+            <li><strong>A detector fits on the board, but a tiny one is not enough.</strong> TensorFlow Lite Micro's person model ran on the ESP32-S3 but caught 7% of person frames where YOLO caught 46%.</li>
           </ul>
         </div>
 
@@ -714,8 +773,9 @@
         <div class="prose">
           <ul>
             <li>Two subjects in two rooms, kneeling rather than standing, one person at a time.</li>
-            <li>Detection and fusion run on a laptop; the board captures and streams.</li>
-            <li>The moving-object trial used a swung bag or jacket, which the radar ignored. We did not test fans, pets, or curtains, the cases where the radar is known to struggle and the camera's veto should matter most.</li>
+            <li>Detection and fusion run on a laptop; the board captures and streams. The on-board detector was tested but is not used by the fusion.</li>
+            <li>The moving-object trial used a swung bag or jacket. In the two-subject runs it stayed out of the radar's range; in the third session it was inside the range. We did not test fans, pets, or curtains.</li>
+            <li>The third session is one subject in one room with a shortened protocol, and its on-board detector was scored with thresholds set for YOLO.</li>
             <li>The radar strength threshold was chosen on the same data it was scored on.</li>
             <li>The LD2410C reports distance only, so it cannot locate a person in the room or separate two people.</li>
           </ul>
@@ -724,8 +784,9 @@
         <h3 class="subhead">Future work</h3>
         <div class="prose">
           <ul>
-            <li>A non-human motion trial (fan, pet, curtain) to measure how often the camera's veto prevents radar false alarms.</li>
-            <li>More subjects and rooms, standing subjects with a wider-angle lens, and a learned model that uses the camera to release faster.</li>
+            <li>A non-human motion trial with fans, pets, or curtains, and more subjects with the moving object inside the radar's range.</li>
+            <li>More subjects and rooms, standing subjects with a wider-angle lens, and a learned model trained with the camera-release rule so the trade-off with partly visible people can be tuned on held-out data.</li>
+            <li>A stronger on-board detector (a larger quantized model or Espressif's ESP-DL pedestrian detector), with its thresholds tuned on held-out data, and the fusion rules moved onto the board.</li>
             <li>A two-dimensional radar such as the HLK-LD2450 to locate people and handle more than one at a time.</li>
           </ul>
         </div>
@@ -741,13 +802,13 @@
       <div class="container">
         <div class="section-head">
           <h2>Team</h2>
-          <p>Two members: one built the sensor platform, the other the fusion and evaluation. Commit-level detail is in <a href="https://github.com/willhuang04/LoCoFusion/blob/main/CONTRIBUTIONS.md" target="_blank" rel="noopener noreferrer">CONTRIBUTIONS.md</a>.</p>
+          <p>Two members: one built the sensor platform and the extensions, the other the fusion and evaluation. Commit-level detail is in <a href="https://github.com/willhuang04/LoCoFusion/blob/main/CONTRIBUTIONS.md" target="_blank" rel="noopener noreferrer">CONTRIBUTIONS.md</a>.</p>
         </div>
         <div class="grid grid-2">
           <div class="card">
             <p class="label label-radar">William Huang</p>
-            <h3>Radar &amp; firmware</h3>
-            <p>LD2410C integration, the combined camera and radar firmware, the first trial runner, and the midterm experiment.</p>
+            <h3>Radar, firmware &amp; extensions</h3>
+            <p>LD2410C integration, the combined camera and radar firmware, the first trial runner, and the midterm experiment. After the main results: the LR with camera release model, on-device person detection with TensorFlow Lite Micro, the shortened trial protocol and live view, and the third recording session.</p>
           </div>
           <div class="card">
             <p class="label label-fusion">Mukesh Saravanan</p>

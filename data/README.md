@@ -8,6 +8,7 @@ Raw logs recorded by `experiments/run_trials.py` on the physical device, one CSV
 | `subject2_room2_20261206/` | Subject 2, room 2 (back wall at 4.5 m), Dec 6 2026 | T0 to T7 | Final results |
 | `dryrun_standing_20261205/` | Dry run with the subject standing | T8 | Kneeling vs standing |
 | `dryrun_kneeling_20261205/` | Dry run with the subject kneeling | T8 | Kneeling vs standing |
+| `session3_20261208/` | One subject, room 3, Dec 8 2026, shortened protocol, logged with the on-device firmware (`dev_conf`, `dev_ms`, `dev_age_ms` columns) | T2 to T7 | Extensions |
 | `midterm_20261109/` | Midterm run (older format, see below) with its `summary.md` | T0 to T7 | Midterm checkpoint |
 
 ## How the data was collected

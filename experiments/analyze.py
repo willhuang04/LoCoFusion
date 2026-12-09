@@ -9,6 +9,7 @@ Usage:
   python3 analyze.py results_A --moving-only                     # radar counts moving targets only
   python3 analyze.py results_A results_B --min-energy 40          # ignore radar targets weaker than 40
   python3 analyze.py results_A results_B --lr-smooth 1/1          # logistic regression without smoothing
+  python3 analyze.py results_A results_B --camera device          # use the on-device TFLM score instead of YOLO
   python3 analyze.py results_A results_B --release-quiet 2         # camera must be quiet 2 s before the light-only release
 
 Writes the report to analysis.md (change with --out) and prints it.
@@ -34,6 +35,7 @@ ap.add_argument("--max-frame-age", type=float, default=1000, help="skip frames w
 ap.add_argument("--lr-smooth", default="7/10", help="K/N: logistic regression says person only if K of its last N frames do (1/1 = off)")
 ap.add_argument("--wake-hold", type=float, default=2, help="seconds YOLO stays on after the radar last saw a target")
 ap.add_argument("--release-quiet", type=float, default=1.0, help="seconds the camera must stay quiet in the light before the fast-release model lets go")
+ap.add_argument("--camera", choices=["yolo", "device"], default="yolo", help="camera score: laptop YOLO or on-device TFLM (camera_radar_tflm logs)")
 ap.add_argument("--target-fa", type=float, help="false-alarm rate for the matched comparison (default: camera only)")
 ap.add_argument("--out", default="analysis.md")
 args = ap.parse_args()
@@ -52,7 +54,16 @@ def load(folder):
             rows = [dict(t=float(r["t_s"]), phase=int(r["phase"]), label=r["label"], conf=float(r["cam_conf"]),
                          cm=num(r["radar_cm"]), mov=num(r.get("mov_cm")), still=num(r.get("still_cm")), bright=num(r.get("brightness")),
                          me=num(r.get("mov_energy")), se=num(r.get("still_energy")),
-                         infer=num(r.get("infer_ms")), age=num(r.get("radar_age_ms")), fage=num(r.get("frame_age_ms"))) for r in csv.DictReader(f)]
+                         infer=num(r.get("infer_ms")), age=num(r.get("radar_age_ms")), fage=num(r.get("frame_age_ms")),
+                         dev=num(r.get("dev_conf")), dev_ms=num(r.get("dev_ms")), dage=num(r.get("dev_age_ms"))) for r in csv.DictReader(f)]
+        if args.camera == "device":
+            if all(r["dev"] is None for r in rows): raise SystemExit(f"{folder} {tid}: no on-device score (dev_conf); record with camera_radar_tflm")
+            gone = 0
+            for r in rows:
+                if r["dev"] is None or r["dage"] is None or r["dage"] > args.max_frame_age:
+                    gone += r["label"] != "none"; r["label"] = "none"; r["conf"] = 0.0
+                else: r["conf"] = r["dev"]
+            if gone: print(f"Note: {folder} {tid}: skipped {gone} scored frames with no recent on-device score")
         stale = sum(1 for r in rows if r["age"] is not None and r["age"] > args.max_radar_age and r["label"] != "none")
         for r in rows:
             if r["age"] is not None and r["age"] > args.max_radar_age: r["label"] = "none"
@@ -196,7 +207,7 @@ if args.moving_only and all(r["mov"] is None for _, _, rows in report for r in r
 out = ["# LoCoFusion offline analysis", "",
        f"Generated {datetime.now():%Y-%m-%d %H:%M}. Report on: {', '.join(report_folders)}"
        + (f". Tuned on: {', '.join(args.train)}" if args.train else ""), "",
-       f"Settings: camera > {args.cam_strong}; weak camera > {args.cam_weak}; radar {args.rmin:.0f}-{args.rmax:.0f} cm"
+       f"Settings: {'camera score from the on-device TFLM model; ' if args.camera == 'device' else ''}camera > {args.cam_strong}; weak camera > {args.cam_weak}; radar {args.rmin:.0f}-{args.rmax:.0f} cm"
        f"{' (moving targets only)' if args.moving_only else ''}"
        + (f", strength at least {args.min_energy:.0f}" if args.min_energy else "") + f"; dark = brightness < {args.dark:.0f}"
        + (f"; extra {args.guard:.0f} s unscored after each cue" if args.guard else ""), "",
@@ -487,13 +498,20 @@ if flags:
 else:
     out.append("None.")
 
-out += ["", "## Speed", "", "| Folder | Trial | Frames/s | YOLO ms/frame |", "| --- | --- | --- | --- |"]
+has_dev = any(r["dev_ms"] is not None for _, _, rows in report for r in rows)
+out += ["", "## Speed", "", "| Folder | Trial | Frames/s | YOLO ms/frame |" + (" On-device invoke ms | On-device scores/s |" if has_dev else ""),
+        "| --- | --- | --- | --- |" + (" --- | --- |" if has_dev else "")]
 for folder, tid, rows in report:
     span = rows[-1]["t"] - rows[0]["t"]
     fps = len(rows) / span if span > 0 else 0
     inf = [r["infer"] for r in rows if r["infer"] is not None]
     flag = " (below 10)" if fps < 10 else ""
-    out.append(f"| {os.path.basename(folder.rstrip('/'))} | {tid} | {fps:.1f}{flag} | {statistics.mean(inf):.0f} |")
+    line = f"| {os.path.basename(folder.rstrip('/'))} | {tid} | {fps:.1f}{flag} | {statistics.mean(inf):.0f} |"
+    if has_dev:
+        dm = [r["dev_ms"] for r in rows if r["dev_ms"] is not None]
+        changes = sum(1 for a, b in zip(rows, rows[1:]) if b["dage"] is not None and a["dage"] is not None and b["dage"] < a["dage"])
+        line += (f" {statistics.mean(dm):.0f} | {changes / span:.1f} |" if dm and span > 0 else " n/a | n/a |")
+    out.append(line)
 
 text = "\n".join(out) + "\n"
 open(args.out, "w").write(text)

@@ -5,30 +5,40 @@ LoCoFusion midterm experiments: runs every trial automatically, speaks each inst
 Install once:   pip3 install ultralytics opencv-python pyserial
 Run all:        python3 run_trials.py --ip 192.168.1.157 --port /dev/cu.usbmodem101
 Run some:       python3 run_trials.py --ip ... --port ... --trials T1,T2
+Short trials:   add --short (fewer passes, shorter holds, 6 s walk-in guard; about a third of the time, for filming)
+Walk-in guard:  --guard 10 (seconds after each cue left unscored)   One at a time: --pause (SPACE before each trial)
 Show video:     add --show
 Dry run:        --trials T8   (lights on, then off; checks logging and the dark threshold)
 Save frames:    every 3rd frame by default; --save-every N, or 0 to turn off
 
 Output folder:  results_<date_time>/  with one CSV per trial, a snapshot per trial, frames/<trial>/, and summary.md
 """
-import argparse, csv, os, statistics, subprocess, threading, time
+import argparse, csv, os, statistics, subprocess, sys, threading, time
 from datetime import datetime
 import cv2, serial
 from ultralytics import YOLO
 
 RADAR_MIN, RADAR_MAX = 60, 300     # cm: radar counts a person only in this range (the test room's back wall reads ~530 cm)
 CAM_STRONG, CAM_WEAK = 0.6, 0.3    # camera confidence thresholds for the fusion rule
-GUARD_S = 10                       # seconds after each cue left unlabeled (person still moving into place)
+_pre = argparse.ArgumentParser(add_help=False)   # read before the main parser because the trial table below depends on these
+_pre.add_argument("--short", action="store_true"); _pre.add_argument("--guard", type=int)
+_early, _ = _pre.parse_known_args()
+SHORT = _early.short
+GUARD_S = _early.guard if _early.guard is not None else (6 if SHORT else 10)   # seconds after each cue left unlabeled (person moving into place)
 DARK_LUMA = 40                     # mean gray level (0-255) below which the frame counts as dark
 
 COLS = ["t_s", "phase", "label", "cam_conf", "radar_cm", "radar_age_ms", "cam_pred", "radar_pred", "fused_pred", "infer_ms",
-        "brightness", "dark", "dark_pred", "radar_state", "mov_cm", "mov_energy", "still_cm", "still_energy", "frame_file", "frame_age_ms"]
+        "brightness", "dark", "dark_pred", "radar_state", "mov_cm", "mov_energy", "still_cm", "still_energy", "frame_file", "frame_age_ms",
+        "dev_conf", "dev_ms", "dev_age_ms"]
 DARK_COL = COLS.index("dark_pred")
 
 # Each phase: (label, seconds, spoken instruction). label: person / empty / none (not scored) / d100 etc.
 # Steps where someone moves last G + the seconds actually recorded, so changing GUARD_S keeps the recorded time.
 G = GUARD_S
 TO_WAIT = "Leave the camera view. Go to the waiting spot."
+# --short: same trials and order, fewer repetitions and shorter holds
+N_WALK, N_DARK, N_STILL, N_EDGE, N_STEP = (4, 3, 2, 3, 5) if SHORT else (10, 5, 3, 5, 10)
+HOLD_D, HOLD_STILL, HOLD_EDGE, T_EMPTY, T_OBJECT = (5, 10, 6, 20, 15) if SHORT else (10, 20, 10, 60, 30)
 def walk(n, hold=5, gap=5):
     p = []
     for i in range(n):
@@ -38,27 +48,27 @@ def walk(n, hold=5, gap=5):
 TRIALS = {
     "T0": ("Radar distance check", "One person. Tape marks at 1, 2 and 3 meters straight in front of the sensor.",
            [("empty", G + 5, TO_WAIT),
-            ("d100", G + 10, "Kneel still on the 1 meter mark."),
-            ("d200", G + 10, "Kneel still on the 2 meter mark."),
-            ("d300", G + 10, "Kneel still on the 3 meter mark."),
+            ("d100", G + HOLD_D, "Kneel still on the 1 meter mark."),
+            ("d200", G + HOLD_D, "Kneel still on the 2 meter mark."),
+            ("d300", G + HOLD_D, "Kneel still on the 3 meter mark."),
             ("empty", G + 5, TO_WAIT)]),
     "T1": ("Empty scene", "Nobody in view. Lights on.",
-           [("empty", 60, "Everyone stay out of view and still for one minute.")]),
-    "T2": ("Walk through", "One person, normal pace, lights on.", walk(10)),
+           [("empty", T_EMPTY, f"Everyone stay out of view and still for {T_EMPTY} seconds.")]),
+    "T2": ("Walk through", "One person, normal pace, lights on.", walk(N_WALK)),
     "T3": ("Hold still", "One person kneeling as still as possible on the 2 meter mark.",
            [("empty", G + 5, "Start at the waiting spot.")] +
-           sum([[("person", G + 20, f"Round {i+1}. Walk in and kneel completely still on the 2 meter mark."),
-                 ("empty", G + 5, TO_WAIT)] for i in range(3)], [])),
+           sum([[("person", G + HOLD_STILL, f"Round {i+1}. Walk in and kneel completely still on the 2 meter mark."),
+                 ("empty", G + 5, TO_WAIT)] for i in range(N_STILL)], [])),
     "T4": ("Lights off", "Same as walk through, but with the room lights off.",
-           [("none", 8, "Turn the lights off now. Friend at the waiting spot.")] + walk(5) +
+           [("none", 8, "Turn the lights off now. Friend at the waiting spot.")] + walk(N_DARK) +
            [("none", 3, "You can turn the lights back on.")]),
     "T5": ("Partly visible", "Person kneels at the edge of the camera view, about half their body out of frame.",
-           sum([[("person", G + 10, f"Round {i+1}. Kneel 2 meters out at the edge of the view, half your body out of frame."),
-                 ("empty", G + 5, TO_WAIT)] for i in range(5)], [])),
+           sum([[("person", G + HOLD_EDGE, f"Round {i+1}. Kneel 2 meters out at the edge of the view, half your body out of frame."),
+                 ("empty", G + 5, TO_WAIT)] for i in range(N_EDGE)], [])),
     "T6": ("Moving object, no person", "Something moves in view while the person stays out of view.",
-           [("empty", 30, "Stay out of view and swing a bag or jacket on a broom handle near the 2 meter mark for thirty seconds.")]),
+           [("empty", T_OBJECT, f"Stay out of view and swing a bag or jacket on a broom handle near the 2 meter mark for {T_OBJECT} seconds.")]),
     "T7": ("Sync check", "Step quickly onto the 2 meter mark and kneel on each Now cue, then leave.",
-           sum([[("person", G + 3, "Now!"), ("empty", G + 5, "Out.")] for _ in range(10)], [])),
+           sum([[("person", G + 3, "Now!"), ("empty", G + 5, "Out.")] for _ in range(N_STEP)], [])),
     "T8": ("Dry run", "One person. Lights on for the first half, off for the second.",
            [("empty", G + 5, "Lights on. " + TO_WAIT),
             ("person", G + 7, "Walk in and kneel on the 2 meter mark."),
@@ -68,7 +78,7 @@ TRIALS = {
             ("none", 3, "You can turn the lights back on.")]),
 }
 
-LIGHTS_OFF = {"T4": (1, 10), "T8": (3, 4)}   # first and last step with the lights off
+LIGHTS_OFF = {"T4": (1, 2 * N_DARK), "T8": (3, 4)}   # first and last step with the lights off
 
 def guide(tid, pi, label):
     """Where the subject should be and what the lights should be for one step."""
@@ -90,6 +100,9 @@ def guide(tid, pi, label):
 ap = argparse.ArgumentParser()
 ap.add_argument("--ip", required=True)
 ap.add_argument("--port", required=True)
+ap.add_argument("--short", action="store_true", help="shorter trials for filming (fewer passes, shorter holds, 6 s guard)")
+ap.add_argument("--guard", type=int, help="seconds after each cue left unscored while the person moves into place (default 10, or 6 with --short)")
+ap.add_argument("--pause", action="store_true", help="wait for SPACE before each trial instead of going straight into the next one")
 ap.add_argument("--trials", default=",".join(t for t in TRIALS if t != "T8"))
 ap.add_argument("--show", action="store_true", help="(kept for compatibility; the panel always shows video)")
 ap.add_argument("--no-panel", action="store_true", help="run without the on-screen instruction panel")
@@ -114,8 +127,9 @@ def say(text, max_wait=8):
 
 radar_cm, radar_t = 0, 0.0
 radar_ext = ("", "", "", "")   # moving cm, moving energy, still cm, still energy
+dev_conf, dev_ms, dev_t = "", "", 0.0   # on-device person score (camera_radar_tflm firmware only)
 def read_radar():
-    global radar_cm, radar_t, radar_ext
+    global radar_cm, radar_t, radar_ext, dev_conf, dev_ms, dev_t
     ser = serial.Serial(args.port, 115200, timeout=1)
     while True:
         line = ser.readline().decode(errors="ignore").strip()
@@ -125,6 +139,11 @@ def read_radar():
                 ext = tuple(v[1:5]) if len(v) >= 5 else ("", "", "", "")
                 radar_cm, radar_ext, radar_t = v[0], ext, time.time()
             except ValueError: pass
+        elif line.startswith("P,"):
+            try:
+                v = [int(x) for x in line[2:].split(",")]   # P,score x1000,invoke ms,frame-to-score ms
+                dev_conf, dev_ms, dev_t = v[0] / 1000, v[1], time.time()
+            except (ValueError, IndexError): pass
 threading.Thread(target=read_radar, daemon=True).start()
 
 model = YOLO("yolov8n.pt")
@@ -280,11 +299,13 @@ def run_trial(tid, next_tid):
                     cv2.imwrite(f"{out}/{frame_file}", frame)
                 n_frame += 1
                 row = [round(time.time() - t0, 2), pi, lab, round(conf, 3), d, round(age), int(cam_pred), int(radar_pred), int(fused), round(infer_ms, 1),
-                       round(bright, 1), int(dark), int(dark_pred), state, *ext, frame_file, round(cam_age)]
+                       round(bright, 1), int(dark), int(dark_pred), state, *ext, frame_file, round(cam_age),
+                       dev_conf, dev_ms, round((time.time() - dev_t) * 1000) if dev_t else ""]
                 w.writerow(row); rows.append(row)
                 if label == "person" and not snap_saved and time.time() - start > 2:
                     cv2.imwrite(f"{out}/{tid}_snapshot.jpg", res.plot()); snap_saved = True
-                status = (f"camera {conf:.2f}   radar {d} cm   light {bright:.0f}   "
+                dev_txt = f"   device {dev_conf:.2f}" if dev_t and time.time() - dev_t < 1 else ""
+                status = (f"camera {conf:.2f}{dev_txt}   radar {d} cm   light {bright:.0f}   "
                           f"fused: {'PERSON' if fused else 'empty'}   dark rule: {'PERSON' if dark_pred else 'empty'}")
                 room = "dark" if dark else "lit"
                 now_where = f"{where}   (radar now: {d / 100:.1f} m)" if d else f"{where}   (radar: no target)"
@@ -341,6 +362,11 @@ if not args.no_panel and not args.no_wait:
         time.sleep(0.03)
 say("Starting the LoCoFusion experiments.")
 for i, tid in enumerate(ORDER):
+    if args.pause and i > 0 and not args.no_panel:
+        say(f"Trial {ORDER[i-1][1:]} done. Press space when you are ready for trial {tid[1:]}.")
+        while panel("Paused between trials", "Press SPACE to start the next trial", None,
+                    f"Trial {tid[1:]}: {TRIALS[tid][0]}", stream.read(), now_color=GREEN) != ord(" "):
+            time.sleep(0.03)
     rows, cues = run_trial(tid, ORDER[i + 1] if i + 1 < len(ORDER) else None)
     all_rows += rows
     name = TRIALS[tid][0]
