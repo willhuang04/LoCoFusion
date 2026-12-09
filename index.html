@@ -9,7 +9,7 @@
   <meta property="og:title" content="LoCoFusion">
   <meta property="og:description" content="Final report: when does fusing a low-cost ESP32-S3 camera with a 24 GHz radar beat the camera alone? Measured with two subjects in two rooms.">
   <meta property="og:type" content="website">
-  <meta name="theme-color" content="#e4e6e9">
+  <meta name="theme-color" content="#c9cdd3">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236a5fa0'/%3E%3Ccircle cx='16' cy='16' r='6' fill='white'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,21 +17,21 @@
   <style>
     :root {
       color-scheme: light;
-      --bg: #e4e6e9;
-      --surface: #eef0f2;
-      --text: #202328;
-      --secondary: #535a64;
-      --border: #c2c7ce;
-      --line: #9aa1ab;
+      --bg: #c9cdd3;
+      --surface: #d6d9de;
+      --text: #1b1e22;
+      --secondary: #444b55;
+      --border: #a3a9b2;
+      --line: #7d848f;
 
-      --cam: #3d6aa8;
-      --cam-tint: #dbe3ee;
-      --radar: #3d7654;
-      --radar-tint: #d8e6dd;
-      --fusion: #6a5fa0;
-      --fusion-tint: #e0deee;
-      --bad: #a3453b;
-      --bad-tint: #eedad6;
+      --cam: #2f5c9a;
+      --cam-tint: #c2cde0;
+      --radar: #2f6a47;
+      --radar-tint: #bfd3c6;
+      --fusion: #594d92;
+      --fusion-tint: #c9c5e0;
+      --bad: #923a30;
+      --bad-tint: #dec2bc;
 
       --container: 1120px;
       --radius: 14px;
@@ -154,7 +154,7 @@
     }
     .state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
     .state-present { color: var(--radar); background: var(--radar-tint); }
-    .state-absent { color: var(--secondary); background: #d6d9de; }
+    .state-absent { color: var(--secondary); background: #bdc2c9; }
 
     /* Research question */
     .question-block { border-left: 3px solid var(--fusion); padding: 4px 0 4px 24px; max-width: 860px; margin-bottom: 40px; }
@@ -277,9 +277,17 @@
       .tbl { font-size: 11.5px; letter-spacing: -.02em; }
       .tbl thead th { font-size: 10.5px; }
       .tbl th, .tbl td { padding: 6px 3px; }
-      .tbl thead th { overflow-wrap: anywhere; hyphens: auto; }
-      .tbl:has(thead th:nth-child(7)) { table-layout: fixed; }
-      .tbl:has(thead th:nth-child(7)) td { overflow-wrap: anywhere; }
+      .tbl thead th { overflow-wrap: break-word; }
+      .tbl:has(thead th:nth-child(7)) { font-size: 10.5px; letter-spacing: -.03em; }
+      .tbl:has(thead th:nth-child(7)) thead th { font-size: 9.5px; }
+      .tbl:has(thead th:nth-child(7)) th, .tbl:has(thead th:nth-child(7)) td { padding: 6px 2px; }
+    }
+    .tbl:has(thead th:nth-child(8)) td { white-space: normal; }
+    @media (max-width: 380px) {
+      .tbl-wrap { padding: 4px 6px 6px; }
+      .tbl, .tbl:has(thead th:nth-child(7)) { font-size: 10px; }
+      .tbl thead th, .tbl:has(thead th:nth-child(7)) thead th { font-size: 9px; overflow-wrap: anywhere; }
+      .tbl th, .tbl td, .tbl:has(thead th:nth-child(7)) th, .tbl:has(thead th:nth-child(7)) td { padding: 5px 2px; overflow-wrap: anywhere; }
     }
     .tbl-note { font-size: 13px; color: var(--secondary); margin: 0 0 32px; max-width: 900px; }
 
@@ -305,7 +313,7 @@
 
     .verdict { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; margin-left: 6px; vertical-align: 1px; }
     .verdict.met { color: var(--radar); background: var(--radar-tint); }
-    .verdict.part { color: #7d5110; background: #ece0c8; }
+    .verdict.part { color: #6e470d; background: #e0d0b0; }
   </style>
 </head>
 <body>
