@@ -674,6 +674,7 @@
           </table>
         </div>
         <p class="tbl-note">A replay of the logged data in which YOLO only runs while the radar sees something; when YOLO is asleep the camera confidence counts as 0. Nothing was lost. In the empty-room trial YOLO ran on 0% of frames. The trials keep a person in view about half the time, so a mostly empty real doorway would save more than these figures show.</p>
+        <p class="tbl-note"><strong>In hindsight, using the radar was not the cheapest way to wake the detector.</strong> Since the camera is already streaming, the ESP32 could compare pixels between consecutive low-resolution frames and wake YOLO only when the image changes without more sensors. Jeon and Woo [20] use similar pixel-difference frames as their camera input. We did not test this, so we cannot say how it compares. We expect it to fire on miniscule lighting changes and slight moving objects, and to stop firing once a person holds still. In the dark it would see nothing, but YOLO is blind there too so the difference would probably be negligible.</p>
 
         <div class="grid grid-2" style="margin-top:8px">
           <div>
@@ -788,7 +789,7 @@
             <li><strong>The camera's real contribution is letting go.</strong> In the light, every rule that lets the camera veto the radar released 2.4&nbsp;s after the leave cue, against 6.7&nbsp;s for the radar. The radar's fading target lasts several seconds, and our 10&nbsp;s grace period hid most of it from the false-alarm numbers. The learned model leans heavily on radar strength, so it releases as slowly as the radar. Letting the camera end a detection in good light halves that release time, at some cost for partly visible people (see <a href="#extensions">Extensions</a>).</li>
             <li><strong>Hand-tuned thresholds did not carry between rooms; the learned model did.</strong> A radar range tuned in room 1 caught 1% of person frames in room 2.</li>
             <li><strong>The camera varies with the person.</strong> In the partly-visible trial the camera caught 1% for subject 1 and 90% for subject 2, and a hooded jacket swung in T6 fooled YOLO on 27% of frames for subject 2 against 0% for subject 1. The radar was unaffected in both.</li>
-            <li><strong>The radar can wake the camera at no cost in accuracy</strong>, so the expensive detector only needs to run when something is in range.</li>
+            <li><strong>The radar can wake the camera at no cost in accuracy</strong>, so the expensive detector only needs to run when something is in range. A cheaper camera-only trigger, such as frame differencing, might do the same in the light; we did not compare the two.</li>
             <li><strong>The camera's veto matters once something moves inside the radar's range.</strong> In the third session a jacket swung within range fooled the radar on 93% of frames; requiring the camera to agree cut that to 3%.</li>
             <li><strong>A detector fits on the board, but a tiny one is not enough.</strong> TensorFlow Lite Micro's person model ran on the ESP32-S3 but caught 7% of person frames where YOLO caught 46%.</li>
           </ul>
@@ -798,6 +799,7 @@
         <div class="prose">
           <ul>
             <li>Two subjects in two rooms, kneeling rather than standing, one person at a time.</li>
+            <li>We did not compare the radar wake against a camera-only trigger such as frame differencing, which needs no extra hardware.</li>
             <li>Detection and fusion run on a laptop; the board captures and streams. The on-board detector was tested but is not used by the fusion.</li>
             <li>The moving-object trial used a swung bag or jacket. In the two-subject runs it stayed out of the radar's range; in the third session it was inside the range. We did not test fans, pets, or curtains.</li>
             <li>The third session is one subject in one room with a shortened protocol, and its on-board detector was scored with thresholds set for YOLO.</li>
