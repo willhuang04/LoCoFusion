@@ -330,7 +330,6 @@
         <li><a href="#application">Application</a></li>
         <li><a href="#related">Related work</a></li>
         <li><a href="#artifacts">Code &amp; data</a></li>
-        <li><a href="#learnings">Learnings</a></li>
         <li><a href="https://github.com/willhuang04/LoCoFusion" target="_blank" rel="noopener noreferrer">GitHub</a></li>
       </ul>
     </div>
@@ -841,6 +840,11 @@
           </ul>
         </div>
 
+        <h3 class="subhead" id="differently">What we would do differently</h3>
+        <div class="prose">
+          <p>We framed the state of the art too narrowly. Because we did not survey similar and related prior work carefully enough at the start, three problems followed. We had no proper baseline to compare our methods against, so it was hard to show whether fusion actually helped. We did not clearly explain why the project was worth doing or who would use it. And we did not identify what was new about our work, so our first draft read as a combination of existing parts rather than a contribution. We were also imprecise in places: we described limitations of our particular module as if they applied to 24&nbsp;GHz radars in general, when many 24&nbsp;GHz modules can do things ours cannot, such as reporting direction. Finally, we ran the radar only at its factory settings and treated its 6.7&nbsp;s release time as a fixed property. Much of that time likely comes from the module&rsquo;s 5&nbsp;s hold, which can be shortened; exploring the settings would have shown how fast the radar can really let go. If we did this again, we would start with a thorough review of the existing research and products, so that we know what has already been built, where it falls short, and exactly which hardware it uses. That review would show where a new contribution could fit, what the natural baseline is, and why the work matters. We would also plan the project in detail before building it, so that our goals, baseline and comparisons are fixed in advance and every claim is stated precisely and explained.</p>
+        </div>
+
         <h3 class="subhead">Future work</h3>
         <div class="prose">
           <ul>
@@ -948,18 +952,6 @@
             <h3><a href="https://github.com/willhuang04/LoCoFusion/tree/main/docs/slides" target="_blank" rel="noopener noreferrer">docs/slides/</a></h3>
             <p>Final presentation (<a href="docs/slides/final-presentation.pdf" target="_blank" rel="noopener noreferrer">PDF</a>, <a href="docs/slides/final-presentation.pptx" target="_blank" rel="noopener noreferrer">PowerPoint</a>) and midterm checkpoint (<a href="docs/slides/midterm-checkpoint.pdf" target="_blank" rel="noopener noreferrer">PDF</a>, <a href="docs/slides/midterm-checkpoint.pptx" target="_blank" rel="noopener noreferrer">PowerPoint</a>).</p>
           </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="learnings">
-      <div class="container">
-        <div class="section-head">
-          <h2>Learnings</h2>
-        </div>
-
-        <div class="prose">
-          <p><strong>What we would do differently.</strong> We framed the state of the art too narrowly. Because we did not survey similar and related prior work carefully enough at the start, three problems followed. We had no proper baseline to compare our methods against, so it was hard to show whether fusion actually helped. We did not clearly explain why the project was worth doing or who would use it. And we did not identify what was new about our work, so the project read as a combination of existing parts rather than a contribution. We were also imprecise in places: we described limitations of our particular module as if they applied to 24&nbsp;GHz radars in general, when many 24&nbsp;GHz modules can do things ours cannot, such as reporting direction. Finally, we ran the radar only at its factory settings and treated its 6.7&nbsp;s release time as a fixed property. Much of that time likely comes from the module&rsquo;s 5&nbsp;s hold, which can be shortened; exploring the settings would have shown how fast the radar can really let go. If we did this again, we would start with a thorough review of the existing research and products, so that we know what has already been built, where it falls short, and exactly which hardware it uses. That review would show where a new contribution could fit, what the natural baseline is, and why the work matters. We would also plan the project in detail before building it, so that our goals, baseline and comparisons are fixed in advance and every claim is stated precisely and explained.</p>
         </div>
       </div>
     </section>
